@@ -1,0 +1,256 @@
+\documentclass[11pt]{article}
+\usepackage[a4paper,margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb,booktabs,enumitem}
+\usepackage[T1]{fontenc}\usepackage{lmodern}
+\usepackage[most]{tcolorbox}
+\setlength{\parindent}{0pt}\setlength{\parskip}{6pt}
+\linespread{1.08}
+\newcommand{\bs}{\beta^\star}\newcommand{\E}{\mathbb E}
+\newtcolorbox{result}[1]{colback=gray!6,colframe=gray!45,boxrule=0.5pt,arc=2pt,left=6pt,right=6pt,top=4pt,bottom=4pt,title={#1},coltitle=black,colbacktitle=gray!18,fonttitle=\bfseries}
+\title{High-dimensional regression, the statistical-physics way}
+\author{}\date{28 November 2026}
+\begin{document}\maketitle
+
+\section*{What this is}
+These notes explain the one statistical-physics result the project rests on, derive it twice (with the cavity method and with the replica method), and extend it to training dynamics. Nothing here is about unlearning. At the end, one section says how the project uses it.
+
+\section{The problem}
+We have $d$ unknowns $\beta=(\beta_1,\dots,\beta_d)$ and $n=\alpha d$ linear measurements
+\[
+y_i=x_i^\top\bs,\qquad i=1,\dots,n,
+\]
+of a true vector $\bs$. Each input $x_i$ has independent $\mathcal N(0,1/d)$ entries, and the entries of $\bs$ are drawn independently from some distribution. When $\alpha<1$ there are fewer measurements than unknowns, so many $\beta$ fit the data. We pick one by minimising a penalty that acts on each coordinate separately:
+\[
+\hat\beta=\arg\min_\beta\ \sum_{j=1}^dV(\beta_j)\qquad\text{subject to}\qquad x_i^\top\beta=y_i\ \text{ for all }i,
+\]
+with $V$ convex. Two examples:
+\begin{itemize}[nosep]
+\item $V(b)=\frac12b^2$: the minimum-norm solution. This is where a linear model trained by gradient descent from zero ends.
+\item $V(b)=|b|$: basis pursuit, which favours sparse solutions.
+\end{itemize}
+For the diagonal network, $V$ is the potential $q_k$ (Section~\ref{sec:dln}), which interpolates between these two.
+
+\textbf{The question.} How good is $\hat\beta$? Concretely: what is its error $q=\frac1d\|\hat\beta-\bs\|^2$, and more generally, what does the histogram of its coordinates look like, as $d\to\infty$ with $\alpha$ fixed?
+
+\textbf{Why it is hard.} Every measurement involves every coordinate, so all $d$ coordinates are coupled through the random matrix $X$ (whose columns are the $x_i$).
+
+\section{The answer}
+The coupling averages out. Each coordinate behaves as if it saw its own true value through Gaussian noise, and cleaned it up with the penalty:
+
+\begin{result}{Result 1}
+As $d\to\infty$, each coordinate of $\hat\beta$ is distributed like
+\[
+\hat\beta=\arg\min_b\Big[V(b)+\frac a2(b-r)^2\Big],\qquad r=\bs+\sqrt{q/\alpha}\;z,\quad z\sim\mathcal N(0,1),
+\]
+where the two numbers $q$ and $a$ solve
+\[
+q=\E\big(\hat\beta-\bs\big)^2,\qquad\E\Big[\frac{\partial\hat\beta}{\partial r}\Big]=\alpha .
+\]
+The expectations are over $z$ and over $\bs$ drawn from its distribution.
+\end{result}
+
+In words:
+\begin{itemize}[nosep]
+\item \emph{$r$ is a noisy view of the truth.} Its noise variance $q/\alpha$ is the error of the solution divided by the number of measurements per unknown: worse solutions mean noisier views, more data means cleaner views. This is self-consistent, which is why $q$ appears on both sides.
+\item \emph{$\hat\beta$ is a denoised $r$.} The penalty $V$ pulls it towards what $V$ likes (small, or zero); the quadratic term keeps it near $r$. The strength $a$ sets the balance.
+\item \emph{$a$ is fixed by counting.} $\partial\hat\beta/\partial r$ is how much the coordinate follows its noisy view; it is between $0$ and $1$. The condition says that, on average, the solution follows its data in exactly $\alpha$ of the directions. That is the right count: fitting $n=\alpha d$ measurements exactly uses up $\alpha d$ degrees of freedom.
+\end{itemize}
+
+\textbf{How to solve it numerically.} Draw many pairs $(\bs,z)$. Guess $q$ and $a$. For each draw, compute $r$ and $\hat\beta$ (a one-dimensional minimisation). Update $q$ as the average of $(\hat\beta-\bs)^2$, and adjust $a$ until the average of $\partial\hat\beta/\partial r$ equals $\alpha$. Repeat until nothing changes.
+
+\section{Two examples}
+\textbf{Minimum norm, $V(b)=\frac12b^2$.} The denoiser is linear: $\hat\beta=\frac a{1+a}r$, so $\partial\hat\beta/\partial r=\frac a{1+a}$, and the counting condition gives $\frac a{1+a}=\alpha$. Then
+\[
+\hat\beta-\bs=\alpha\big(\bs+\sqrt{q/\alpha}\,z\big)-\bs=-(1-\alpha)\bs+\sqrt{\alpha q}\,z,
+\]
+\[
+q=(1-\alpha)^2\E(\bs)^2+\alpha q\quad\Longrightarrow\quad q=(1-\alpha)\,\E(\bs)^2 .
+\]
+You can check this with linear algebra: the minimum-norm solution is the projection of $\bs$ onto the $n$-dimensional span of the inputs, which keeps a fraction $\alpha$ of $\|\bs\|^2$ and loses $1-\alpha$. The truth is never recovered for $\alpha<1$.
+
+\textbf{Sparse, $V(b)=|b|$.} The denoiser is soft thresholding: $\hat\beta=\operatorname{sign}(r)\max(|r|-1/a,0)$. Its slope is $1$ where $|r|>1/a$ and $0$ elsewhere, so the counting condition says: \emph{the fraction of nonzero coordinates in the solution is $\alpha$}. If $\bs$ is sparse enough relative to $\alpha$, the equations have a solution with $q=0$: exact recovery from fewer measurements than unknowns. The value of $\alpha$ where this solution appears is the recovery threshold (the Donoho--Tanner transition). For $\bs$ with a fraction $0.2$ of nonzero entries it is a little above one half.
+
+\section{Why it should be true}
+Look at one coordinate $j$. It talks to all $n$ measurements, each through a small weight $X_{ji}$ of size $1/\sqrt d$. Its optimality condition (Section~\ref{sec:cavity}) is a sum of $n$ small contributions, one per measurement. By the central limit theorem such a sum is Gaussian. That Gaussian is the noise in $r$.
+
+There is one catch. Part of each measurement's contribution was caused by coordinate $j$ itself: $j$ moved the measurement's fit, and the measurement pushes back. This self-caused part is not random; it is proportional to $j$'s own error. It produces the quadratic term $\frac a2(b-r)^2$, which pulls $b$ towards the truth. Separating ``push from everyone else'' (Gaussian) from ``reaction to myself'' (deterministic) is the whole trick. The cavity method does it directly; the replica method does it by algebra.
+
+\section{Derivation 1: the cavity method}\label{sec:cavity}
+\textbf{Idea.} Solve the problem with one coordinate (or one measurement) removed. Then put it back and work out, to first order, how everything changes. The removed piece is independent of the rest of the solution, which is what makes it computable.
+
+\textbf{Optimality conditions.} With a Lagrange multiplier $\nu_i$ for each constraint, the solution satisfies
+\begin{equation}\label{kkt}
+V'(\hat\beta_j)=-\sum_iX_{ji}\,\nu_i\quad\text{for each coordinate }j,\qquad x_i^\top\hat\beta=y_i\quad\text{for each measurement }i.
+\end{equation}
+$\nu_i$ measures how hard measurement $i$ pushes on the solution. (For the diagonal network it is the gradient measurement $i$ accumulated during training.)
+
+We need one fact about random inputs, used repeatedly:
+
+\textbf{Fact.} If $x$ has independent $\mathcal N(0,1/d)$ entries and $v$ is any vector \emph{not depending on $x$}, then $x^\top v$ is Gaussian with variance $\frac1d\|v\|^2$, and $\sum_jx_j^2h_j\approx\frac1d\sum_jh_j$.
+
+\subsection*{Step 1: put back one measurement}
+Remove measurement $0$, solve, and call the solution $\beta^{\setminus0}$. Its prediction on the removed measurement, $\zeta=x_0^\top\beta^{\setminus0}$, is a genuine out-of-sample prediction. By the Fact, $\zeta-y_0=x_0^\top(\beta^{\setminus0}-\bs)$ is Gaussian with variance $q$, the error.
+
+Now put the measurement back. It gets some multiplier $\nu_0$. By \eqref{kkt}, this adds $-X_{j0}\nu_0$ to the right-hand side of every coordinate's condition. Write $\chi=\E\,\partial\hat\beta_j/\partial h_j$ for the average response of a coordinate to a small change $h_j$ of its right-hand side. Then each coordinate moves by $-\frac{\partial\hat\beta_j}{\partial h_j}X_{j0}\nu_0$, and the prediction on measurement $0$ becomes
+\[
+x_0^\top\hat\beta=\zeta-\Big(\sum_jX_{j0}^2\frac{\partial\hat\beta_j}{\partial h_j}\Big)\nu_0=\zeta-\chi\,\nu_0
+\]
+by the Fact. This must equal $y_0$, so
+\[
+\nu_0=\frac{\zeta-y_0}\chi .
+\]
+\emph{A measurement pushes in proportion to how badly it would be predicted without it.} In particular, $\E\nu^2=q/\chi^2$, and $\nu$ responds to its own target $y$ with slope $-1/\chi$.
+
+\subsection*{Step 2: put back one coordinate}
+Remove coordinate $0$ and solve. Now put it back with some value $\beta_0$. For every measurement $i$, the prediction gains $X_{0i}\beta_0$ and the target $y_i$ gains $X_{0i}\bs_0$. So for the other coordinates, it is as if target $i$ had changed by $-X_{0i}(\beta_0-\bs_0)$. By Step 1, each multiplier responds:
+\[
+\nu_i=\nu_i^{\setminus0}+\frac{X_{0i}(\beta_0-\bs_0)}\chi .
+\]
+Insert into \eqref{kkt} for coordinate $0$:
+\[
+V'(\beta_0)=\underbrace{-\sum_iX_{0i}\nu_i^{\setminus0}}_{\eta}-\frac1\chi\Big(\sum_iX_{0i}^2\Big)(\beta_0-\bs_0).
+\]
+The second sum is about $\alpha$ (there are $\alpha d$ terms of mean $1/d$). The first, $\eta$, is the push from all the other measurements, computed \emph{without} coordinate $0$; the $\nu_i^{\setminus0}$ do not depend on the row $X_{0\cdot}$, so by the Fact $\eta$ is Gaussian with variance $\frac1d\sum_i\nu_i^2=\alpha\E\nu^2=\alpha q/\chi^2$. With $a=\alpha/\chi$:
+\[
+V'(\beta_0)+a\,(\beta_0-\bs_0)=\eta .
+\]
+Here are the two parts of the intuition: $\eta$ is the push from everyone else, $a(\beta_0-\bs_0)$ is the reaction to the coordinate's own error.
+
+\subsection*{Step 3: close the loop}
+Divide by $a$ and set $r=\bs_0+\eta/a$:
+\[
+\frac{V'(\beta_0)}a+\beta_0=r,\qquad r=\bs_0+\text{Gaussian of variance }\frac{\alpha q/\chi^2}{\alpha^2/\chi^2}=\frac q\alpha .
+\]
+This is the condition for $\beta_0=\arg\min_b[V(b)+\frac a2(b-r)^2]$. Finally, $\chi$: the right-hand side $h$ enters as $\eta$ does, so $\chi=\E\,\partial\beta_0/\partial\eta=\frac1a\E\,\partial\beta_0/\partial r$. With $a=\alpha/\chi$ this is $\E\,\partial\hat\beta/\partial r=\alpha$. That is Result 1.
+
+\section{Derivation 2: the replica method}\label{sec:replica}
+The cavity method needs the assumption that removing one piece changes the rest only to first order. The replica method replaces this with algebra. It is longer, but every step is mechanical, and it is the tool that extends most easily to harder problems (such as the two-stage problem of unlearning).
+
+\textbf{The plan.}
+\begin{enumerate}[nosep]
+\item Turn the minimisation into a probability distribution (add a temperature).
+\item Use copies of the system (``replicas'') to be able to average over the data.
+\item Average over the inputs: they disappear, leaving only a few numbers (``overlaps'').
+\item The coordinates decouple: $d$ dimensions become one.
+\item Find the overlaps by a saddle point, then send the temperature to zero.
+\end{enumerate}
+To keep notation light we write $e=\beta-\bs$ for the error; the constraints become $x_i^\top e=0$.
+
+\subsection*{Step 1: from minimisation to a distribution}
+For a temperature $T>0$, put the weight
+\[
+\frac1Z\,\exp\Big\{-\frac1T\sum_jV(\beta_j)\Big\}\prod_i\delta(x_i^\top e)
+\]
+on $\beta$, where $Z$ is the normalising integral. The deltas allow only $\beta$ that fit the data. As $T\to0$ the weight piles up on the minimiser $\hat\beta$. So questions about $\hat\beta$ become questions about this distribution at small $T$.
+
+\subsection*{Step 2: the replica trick}
+Averages under the weight follow from $\E\log Z$, the expectation over the data. ($\log Z$ is a sum of $d$ comparable pieces, so $\frac1d\log Z$ barely depends on the particular data; $Z$ itself does not have this property.) But $\E\log Z$ is hard, because the log sits outside the integral. The trick:
+\[
+\log Z=\lim_{m\to0}\frac{Z^m-1}m .
+\]
+For a whole number $m$, $Z^m$ is an integral over $m$ independent copies $\beta^1,\dots,\beta^m$ of the system, all seeing the same data. Now the data appear only inside one big integral, and can be averaged. We compute $\E Z^m$ for whole $m$ and then let $m\to0$.
+
+\subsection*{Step 3: average over the inputs}
+Fix the copies. Measurement $i$ appears only through $\prod_r\delta(x_i^\top e^r)$. By the Fact, the $m$ numbers $x_i^\top e^1,\dots,x_i^\top e^m$ are jointly Gaussian with covariances
+\[
+Q_{rs}=\frac1d\sum_je^r_je^s_j,
+\]
+the \emph{overlaps} between copies. The average of a product of deltas of a Gaussian vector is its density at $0$, which depends only on the matrix $Q$:
+\[
+\E_{x_i}\prod_r\delta(x_i^\top e^r)=(2\pi)^{-m/2}(\det Q)^{-1/2}.
+\]
+All $n=\alpha d$ measurements give the same factor. The random matrix $X$ is gone; the copies now interact only through the $m\times m$ matrix $Q$.
+
+\subsection*{Step 4: decouple the coordinates}
+$Q$ still involves all coordinates. Treat it as a new variable: insert $1=\int dQ_{rs}\,\delta(dQ_{rs}-\sum_je^r_je^s_j)$ for each pair, and write each delta as an integral of an exponential, $\delta(u)\propto\int d\hat Q\,e^{\hat Qu/2}$. Now the exponent is a sum over coordinates of terms each involving only that coordinate, so the integral over $\beta$ splits into $d$ identical one-coordinate integrals. Everything takes the form
+\[
+\E Z^m=\int dQ\,d\hat Q\;\exp\{d\cdot\Phi(Q,\hat Q)\},
+\]
+\[
+\Phi=\frac12\sum_{rs}\hat Q_{rs}Q_{rs}\;-\;\frac\alpha2\log\det Q\;+\;\E\log\int\prod_rd\beta^r\exp\Big\{-\frac1T\sum_rV(\beta^r)-\frac12\sum_{rs}\hat Q_{rs}e^re^s\Big\},
+\]
+up to constants. The last term is an integral over \emph{one} coordinate (with its $m$ copies), averaged over its true value. Because $d$ multiplies $\Phi$, for large $d$ the integral over $Q,\hat Q$ is dominated by the point where $\Phi$ is stationary (Laplace's method).
+
+\subsection*{Step 5: assume the copies are alike}
+The problem is convex with a unique minimiser, so all copies end up at the same place. Assume the stationary point respects this:
+\[
+Q_{rr}=q+\Delta,\quad Q_{rs}=q\ (r\ne s);\qquad\hat Q_{rr}=\hat a-\hat w,\quad\hat Q_{rs}=-\hat w\ (r\ne s).
+\]
+$q$ is the part of the error shared by all copies; $\Delta$ is the extra spread of each copy around it (thermal noise, which vanishes as $T\to0$).
+
+\subsection*{Step 6: compute the three terms}
+Keep only terms of first order in $m$, since we will divide by $m$ and send $m\to0$.
+
+\emph{First term.} $\frac12\sum_{rs}\hat Q_{rs}Q_{rs}=\frac m2[\hat a(q+\Delta)-\hat w\Delta]+O(m^2)$.
+
+\emph{Second term.} $Q=\Delta I+q\mathbf 1\mathbf 1^\top$ has one eigenvalue $\Delta+mq$ (on the all-ones vector) and $m-1$ eigenvalues $\Delta$. So $\log\det Q=(m-1)\log\Delta+\log(\Delta+mq)=m\big(\log\Delta+\frac q\Delta\big)+O(m^2)$.
+
+\emph{Third term.} With the ansatz, $-\frac12\sum_{rs}\hat Q_{rs}e^re^s=-\frac{\hat a}2\sum_r(e^r)^2+\frac{\hat w}2\big(\sum_re^r\big)^2$. The square couples the copies. Undo it with the Gaussian identity $e^{\hat wu^2/2}=\E_z\,e^{\sqrt{\hat w}zu}$, $z\sim\mathcal N(0,1)$. Given $z$, the copies are independent and identical, so the integral is $[I(z)]^m$ with
+\[
+I(z)=\int d\beta\,\exp\Big\{-\frac{V(\beta)}T-\frac{\hat a}2e^2+\sqrt{\hat w}\,z\,e\Big\},
+\]
+and to first order in $m$ the third term is $m\,\E\log I(z)$.
+
+\subsection*{Step 7: the stationary point}
+Dividing by $m$, we must make stationary
+\[
+\phi=\frac12[\hat a(q+\Delta)-\hat w\Delta]-\frac\alpha2\Big(\log\Delta+\frac q\Delta\Big)+\E\log I(z).
+\]
+Four numbers instead of $d$ coordinates. Setting the derivatives to zero:
+\begin{itemize}[nosep]
+\item in $q$: $\hat a=\alpha/\Delta$;
+\item in $\Delta$: $\hat w=\alpha q/\Delta^2$;
+\item in $\hat a$ and $\hat w$: $q=\E\langle e\rangle^2$ and $\Delta=\E[\langle e^2\rangle-\langle e\rangle^2]$, where $\langle\cdot\rangle$ is the average under the one-coordinate weight in $I(z)$. (For $\hat w$ one uses $\frac d{dw}\E h(\sqrt wz)=\frac12\E h''(\sqrt wz)$, which is integration by parts.)
+\end{itemize}
+So $q$ is indeed the squared error of the average, and $\Delta$ the thermal variance.
+
+\subsection*{Step 8: zero temperature}
+As $T\to0$ the weight concentrates and its variance shrinks in proportion to $T$; write $\Delta=\chi T$. Then $\hat a=a/T$ with $a=\alpha/\chi$, and $\sqrt{\hat w}\,z=\eta/T$ with $\eta$ Gaussian of variance $\alpha q/\chi^2$. The one-coordinate weight becomes
+\[
+\exp\Big\{-\frac1T\Big[V(\beta)+\frac a2(\beta-\bs)^2-\eta(\beta-\bs)\Big]\Big\},
+\]
+which concentrates at the minimiser of the bracket. Completing the square, the bracket is $V(\beta)+\frac a2(\beta-r)^2$ plus a constant, with $r=\bs+\eta/a$ of noise variance $q/\alpha$. Near its minimiser the weight is Gaussian with variance $T/(V''+a)$, so $\chi=\E\frac1{V''+a}$, which is $\frac1a\E\frac{\partial\hat\beta}{\partial r}$. With $a=\alpha/\chi$: $\E\,\partial\hat\beta/\partial r=\alpha$. That is Result 1 again.
+
+\section{Training dynamics}\label{sec:dyn}
+Result 1 describes where training ends. The cavity argument also works at every moment of training, which describes the whole trajectory. This is dynamical mean-field theory (DMFT).
+
+\textbf{Setting.} Gradient flow on the squared loss, where each coordinate moves at its own speed $M(\beta_j)$:
+\[
+\frac{d\beta_j}{dt}=-M(\beta_j)\,G_j,\qquad G_j=\sum_iX_{ji}\,\nu_i,\qquad\nu_i=x_i^\top\beta-y_i .
+\]
+$G_j$ is the gradient on coordinate $j$ and $\nu_i$ the residual of measurement $i$. For a linear model $M=1$; for the diagonal network $M(\beta)=4\sqrt{\beta^2+k/4}$.
+
+\begin{result}{Result 2}
+As $d\to\infty$, one measurement and one coordinate evolve as
+\[
+\nu(t)=\zeta(t)-y+\int_0^tR_\beta(t,s)\,\nu(s)\,ds,\qquad G(t)=-\eta(t)+\int_0^tR_\nu(t,s)\big(\beta(s)-\bs\big)\,ds,
+\]
+where
+\begin{itemize}[nosep]
+\item $\zeta(t)-y$ is a Gaussian process with the covariance of $\beta(t)-\bs$ over coordinates: $\E[(\zeta(t)-y)(\zeta(s)-y)]=\E[(\beta(t)-\bs)(\beta(s)-\bs)]$;
+\item $\eta(t)$ is a Gaussian process with covariance $\alpha\,\E[\nu(t)\nu(s)]$;
+\item $R_\beta(t,s)=\E\,\partial\beta(t)/\partial G(s)$ and $R_\nu(t,s)=\alpha\,\E\,\partial\nu(t)/\partial\zeta(s)$ are response functions ($R_\nu$ includes an instantaneous part $\alpha\,\delta(t-s)$, since $\nu(t)$ responds directly to $\zeta(t)$).
+\end{itemize}
+\end{result}
+
+\textbf{Reading.} The two lines are Steps 1 and 2 of the cavity derivation, done at every time. A measurement's residual is its out-of-sample residual $\zeta(t)-y$ plus a \emph{memory} term: its own past residuals moved the model, which changed its own prediction. A coordinate's gradient is a Gaussian push $-\eta(t)$ from the other measurements plus a memory term: its own past errors changed the residuals, which push back. In Result 1 the same two effects appear as $-\chi\nu$ and $a(\beta-\bs)$; at the end of training the memory terms collapse to those.
+
+\textbf{Derivation, briefly.}
+\emph{Put back a measurement.} Without it, the trajectory of every coordinate is independent of its input, so $\zeta(t)=x_0^\top\beta^{\setminus0}(t)$ is a Gaussian process (the Fact, at each time). With it, coordinate $j$'s gradient gains $X_{j0}\nu_0(s)$ at every earlier time $s$, which moves $\beta_j(t)$ by $\int\frac{\partial\beta_j(t)}{\partial G_j(s)}X_{j0}\nu_0(s)ds$. Multiply by $X_{j0}$ and sum over $j$: the first equation.
+
+\emph{Put back a coordinate.} For measurement $i$, the prediction at every earlier time $s$ gains $X_{0i}\beta_0(s)$ and the target gains $X_{0i}\bs_0$. The residual responds: $\nu_i(t)=\nu_i^{\setminus0}(t)+\int\frac{\partial\nu_i(t)}{\partial\zeta_i(s)}X_{0i}(\beta_0(s)-\bs_0)ds$. Multiply by $X_{0i}$ and sum over $i$ (giving the factor $\alpha$): the second equation, with $\eta(t)=-\sum_iX_{0i}\nu_i^{\setminus0}(t)$.
+
+\textbf{Solving it.} The equations are closed: the Gaussian processes and the response functions are averages over the very paths they generate. Simulate many paths of one coordinate and one measurement, estimate the covariances and responses from them, and iterate. In discrete time, each step depends on all earlier steps, so the cost grows with the cube of the number of steps.
+
+\textbf{Literature.} Nishiyama and Imaizumi (2025) derive Result 2 for the diagonal network by another route (path integrals), analyse its time scales and long-time behaviour, and prove it for a slightly modified (truncated) network. Their $w=\beta/2$, their initial scale $\alpha_{\rm init}$ satisfies $16\alpha_{\rm init}^4=k$, and their aspect ratio $\delta$ is our $\alpha$.
+
+\section{How the project uses this}\label{sec:dln}
+For the diagonal network trained from a starting point $\beta_0$ with initialisation scale $k$, the end point is the minimiser above with
+\[
+V(b)=q_k(b)-\theta_0\,b,\qquad q_k(b)=\frac{\sqrt k}4\Big[1-\sqrt{1+\tfrac{4b^2}k}+\tfrac{2b}{\sqrt k}\operatorname{arcsinh}\tfrac{2b}{\sqrt k}\Big],\qquad\theta_0=q_k'(\beta_0).
+\]
+For large $k$, $q_k$ is quadratic (the minimum-norm example); for small $k$ it behaves like $\frac12\log\frac1{\sqrt k}\,|b|$ (the sparse example). So Result 1 with this $V$ gives the error of pretraining in both regimes and everything in between; Result 2 with $M(\beta)=4\sqrt{\beta^2+k/4}$ gives the training curves.
+
+Unlearning needs one extension. It starts from the pretrained model, which was fitted to the same measurements, so the starting point is no longer independent of $X$. The same derivations then give \emph{two} coupled one-coordinate problems, one for pretraining and one for unlearning, with correlated Gaussian noises. That is the next step, and it uses nothing beyond what is in these notes.
+
+\end{document}
