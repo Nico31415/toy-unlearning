@@ -130,23 +130,52 @@ Consequences. A kept forget sample $x_i$ is predicted $\kappa\,x_i^\top\beta'$, 
 So weight decay and SGD can only shrink $k$.
 
 \section{How forgetting spreads: the local rule}
-\textbf{Result 7.} To first order, a stage from $\beta_0$ to targets $t$ on samples $X$ changes $\beta$ by
+\textbf{Question.} Unlearning changes the outputs on $F$. How much does it change the outputs on other inputs of the forget class, such as the kept forget samples $\Ff\setminus F$? If they change as much as $F$, the class is forgotten (unlearning). If they do not change, only $F$ is forgotten (untraining).
+
+\textbf{Idea.} By \eqref{metric}, $\frac{d\beta_j}{d\tau}=-4M_jG_j$ with
+\[
+M_j=u_j^2+v_j^2=\sqrt{\beta_j^2+k/4}.
+\]
+This is gradient descent on $\beta$ with a separate step size $M_j$ for each coordinate. After pretraining with small $k$, $M_j\approx|\beta_j|$ on the coordinates the network has learned and $M_j\approx\sk/2\approx0$ on the others. So unlearning moves the learned coordinates and leaves the others almost where they are.
+
+\textbf{Example.} Two coordinates, one sample $x=(1,1)$ whose output must change by $r$, and a second input $x'=(1,-1)$ that is not in the loss. With equal step sizes the change is split evenly, $\Delta\beta=(\frac r2,\frac r2)$, and $x'$ does not move. If only the first coordinate was learned, $M=(1,0)$, the whole change goes there, $\Delta\beta=(r,0)$, and $x'$ moves by $r$, as much as $x$. Concentrating the step sizes makes forgetting spread.
+
+\textbf{Result 7 (the local rule).} Suppose unlearning changes $\beta$ little, so that $M$ stays at its value at the start, $\beta_0$. Then a stage to targets $t$ on the samples $X$ (one column per sample) changes $\beta$ by
 \begin{equation}\label{lin}
-\Delta\beta=M\,X\,(X^\top MX)^{-1}(t-X^\top\beta_0),\qquad M=\operatorname{diag}(u_j^2+v_j^2)\ \text{at }\beta_0 .
+\Delta\beta=M\,X\,(X^\top MX)^{-1}(t-X^\top\beta_0),\qquad M=\operatorname{diag}(M_j)\ \text{at }\beta_0 .
 \end{equation}
-\step1 By \eqref{metric}, $\frac{d\beta}{d\tau}=-4MG$ with $G\in\operatorname{span}X$. Freezing $M$ at its initial value, $\Delta\beta=MXh$ for some vector $h$.
-\step2 Impose the constraints $X^\top(\beta_0+\Delta\beta)=t$: $X^\top MXh=t-X^\top\beta_0$. Solve for $h$.
+Equivalently, $\Delta\beta$ is the smallest change that fits the targets, with the size of a change measured by $\sum_j\Delta\beta_j^2/M_j$: moving a coordinate with large $M_j$ is cheap.
+\step1 The gradient of $L=\sum_i\frac{c_i}2(x_i^\top\beta-t_i)^2$ is $G=\sum_ic_i(x_i^\top\beta-t_i)\,x_i$, a combination of the samples. With $M$ fixed, $\Delta\beta=-4M\int G\,d\tau=MXh$ for some vector $h$, one entry per sample.
+\step2 The stage ends when the targets are fitted: $X^\top(\beta_0+MXh)=t$, so $h=(X^\top MX)^{-1}(t-X^\top\beta_0)$. This gives \eqref{lin}.
+\step3 Minimising $\sum_j\Delta\beta_j^2/M_j$ subject to $X^\top\Delta\beta=t-X^\top\beta_0$, with one multiplier per sample collected in $h$, gives $\Delta\beta_j/M_j=(Xh)_j$, that is $\Delta\beta=MXh$: the same answer.
 
-\textbf{Spread to an input not in the loss.} Take targets $0$ on $F$ and no retain term, so $X$ holds the $|F|$ samples of $F$. Let $x\sim P_F$ be independent of $\Delta\beta$. Then
+\textbf{How much a new input feels it.} Take targets $0$ on $F$ and no retain term, so $X$ holds the $|F|$ samples of $F$. Call $r=t-X^\top\beta_0$ the change asked for on $F$. Let $x\sim P_F$ be a new forget-class input, independent of $F$; its output changes by $x^\top\Delta\beta$. Define
+\[
+d_{\rm eff}=\frac{(\sum_jM_j)^2}{\sum_jM_j^2}\qquad(\text{sums over }j\in\dSh\cup d_F).
+\]
+If $M_j$ is the same on $n$ coordinates and zero on the rest, $d_{\rm eff}=n$: it is the number of coordinates the change can use. The more uneven the $M_j$, the smaller $d_{\rm eff}$.
+
+\textbf{Result 7$'$ (spread).} For $|F|\ll d_{\rm eff}$,
 \begin{equation}\label{spread}
-\frac{\E(x^\top\Delta\beta)^2}{\text{mean squared change on }F}\approx\frac{|F|}{d_{\rm eff}},\qquad d_{\rm eff}=\frac{(\sum_jM_j)^2}{\sum_jM_j^2}\quad\text{(sums over }j\in\dSh\cup d_F).
+\frac{\E(x^\top\Delta\beta)^2}{\|r\|^2/|F|}\approx\frac{|F|}{d_{\rm eff}} .
 \end{equation}
-\step1 $x$ has independent entries of variance $1/d$ on $\dSh\cup d_F$, so $\E(x^\top\Delta\beta)^2=\|\Delta\beta\|^2/d$.
-\step2 From \eqref{lin}, $\|\Delta\beta\|^2=(t-X^\top\beta_0)^\top(X^\top MX)^{-1}(X^\top M^2X)(X^\top MX)^{-1}(t-X^\top\beta_0)$.
-\step3 The entries of $X^\top MX$ are $\sum_jM_jX_{ji}X_{ji'}$: on the diagonal $\approx\frac1d\sum_jM_j$, off the diagonal zero on average. For $|F|\ll d_{\rm eff}$ the off-diagonal part is negligible: $X^\top MX\approx\frac1d\sum_jM_j\,I$, and likewise $X^\top M^2X\approx\frac1d\sum_jM_j^2\,I$.
-\step4 Insert: $\|\Delta\beta\|^2/d\approx\|t-X^\top\beta_0\|^2\sum_jM_j^2/(\sum_jM_j)^2$, and $\|t-X^\top\beta_0\|^2=|F|\times$(mean squared change on $F$).
+The left side is the squared change on a new input divided by the mean squared change on $F$. In words: $|F|$ constraints are met using about $d_{\rm eff}$ coordinates, and a random input picks up a fraction $|F|/d_{\rm eff}$ of the change.
+\step1 $x$ has independent entries of variance $1/d$ on $\dSh\cup d_F$ and zero on $d_R$, and $\Delta\beta$ is zero on $d_R$ (no sample of $F$ touches it). So $\E(x^\top\Delta\beta)^2=\|\Delta\beta\|^2/d$.
+\step2 Write $A=X^\top MX$, an $|F|\times|F|$ matrix. By \eqref{lin}, $\|\Delta\beta\|^2=r^\top A^{-1}(X^\top M^2X)A^{-1}r$.
+\step3 Entry $(i,i')$ of $A$ is $\sum_jM_jX_{ji}X_{ji'}$. On the diagonal it is a sum of many terms of mean $M_j/d$, so $A_{ii}\approx\frac1d\sum_jM_j$. Off the diagonal the terms have mean zero; compared with the diagonal, the off-diagonal part is of relative size $\sqrt{|F|/d_{\rm eff}}$, small when $|F|\ll d_{\rm eff}$. So $A\approx\frac1d\sum_jM_j\,I$, and in the same way $X^\top M^2X\approx\frac1d\sum_jM_j^2\,I$.
+\step4 Insert into Step 2: $\|\Delta\beta\|^2\approx d\,\|r\|^2\sum_jM_j^2/(\sum_jM_j)^2=d\,\|r\|^2/d_{\rm eff}$. Divide by $d$ (Step 1) and by $\|r\|^2/|F|$.
 
-Flat metric ($M=I$): $d_{\rm eff}=|\dSh|+|d_F|$. After small-$k$ pretraining, $M_j=\sqrt{\smash[b]{\beta_j^2}+k/4}$ is concentrated on the learned coordinates and $d_{\rm eff}$ is their effective number. Baseline of the simulations: $d_{\rm eff}=0.28\,(|\dSh|+|d_F|)$. Error on kept forget samples relative to error on $F$, at $|F|/|\Ff|=0.1,0.5,0.9$: \eqref{spread} gives $0.11,0.53,0.96$; \eqref{lin} with the retain term $0.13,0.55,0.77$; simulation $0.12,0.40,0.72$; flat metric $0.03,0.16,0.33$. (For a kept forget sample, $x$ is not independent of $M$; this is neglected.) Combined with Result 4: $0.85,0.77,0.55,0.43$ at $\kappa=0.1,0.3,1,3$ against $0.67,0.56,0.40,0.35$ in simulation.
+\textbf{Rich and lazy.} Lazy (large $k$): all $M_j\approx\sk/2$, so $d_{\rm eff}=|\dSh|+|d_F|$ and the spread is small: untraining. Rich (small $k$): $M$ is concentrated on the learned coordinates, $d_{\rm eff}$ is smaller and the spread is larger: towards unlearning. At the baseline of the simulations $d_{\rm eff}=0.28\,(|\dSh|+|d_F|)$, so the spread is about $3.6$ times the lazy value.
+
+\textbf{Check.} Error on the kept forget samples divided by error on $F$, at the end of unlearning to targets $0$:
+\begin{center}\small\begin{tabular}{@{}lccc@{}}\toprule
+$|F|/|\Ff|$ & 0.1 & 0.5 & 0.9\\\midrule
+simulation & 0.12 & 0.40 & 0.72\\
+\eqref{lin}, with the retain term & 0.13 & 0.55 & 0.77\\
+\eqref{spread} & 0.11 & 0.53 & 0.96\\
+\eqref{lin}, with the retain term, $M=I$ (no implicit bias) & 0.03 & 0.16 & 0.33\\\bottomrule
+\end{tabular}\end{center}
+Without the implicit bias the spread is three to four times too small. At larger $|F|$ the rule overestimates, for three reasons: it is first order, while unlearning moves $\beta$ a finite amount; \eqref{spread} needs $|F|\ll d_{\rm eff}$, which fails at $0.9$; and a kept forget sample was used in pretraining, so it is not independent of $M$.
 
 \section{Facts about losses and references}
 \textbf{Result 8.} $A(\Rf)$ is zero on $d_F$. \emph{Derivation:} it starts at $\theta=0$ and $\theta$ stays in the span of the retain samples (Result 1), which are zero on $d_F$; $\beta=\frac{\sk}2\sinh0=0$ there.
