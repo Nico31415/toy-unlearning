@@ -33,6 +33,14 @@ EXPS = {
     "fines":       dict(scales=(0.05, 0.1, 0.2, 0.3, 0.5)),         # finer rescalings around 0.1
     "fresh":       dict(fresh=True),                                # unlearn on forget samples NOT seen in pretraining
     "d1000":       dict(D=1000, nseed=12),                          # size check
+    # second batch: where do the two boundaries sit?
+    "shared0.02":  dict(blocks=(0.49, 0.02, 0.49)),                 # shared fraction sweep (0, 0.2, 0.6 are noshared, base, moreshared)
+    "shared0.05":  dict(blocks=(0.475, 0.05, 0.475)),
+    "shared0.1":   dict(blocks=(0.45, 0.1, 0.45)),
+    "shared0.4":   dict(blocks=(0.3, 0.4, 0.3)),
+    "forget0.1":   dict(share=0.1),                                 # forget class as a fraction of the training samples (0.2, 0.5 are smallforget, base)
+    "forget0.3":   dict(share=0.3),
+    "forget0.4":   dict(share=0.4),
 }
 STARTS = [(k, a, t) for k in (1e-5, 0.1, 10.0) for a in (0.2, 0.4, 0.6, 0.8, 1.0) for t in (8.0, 16.0, 24.0)]
 TASKS = [(e, s) for e in EXPS for s in STARTS]

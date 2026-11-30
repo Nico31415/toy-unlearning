@@ -4,7 +4,10 @@ Needs numpy and toy_grid.py (same folder).  One task = one pretrained starting p
 
   python toy_stage3.py count
   python toy_stage3.py run  --task I --out DIR
-  python toy_stage3.py pool --workers W --out DIR
+  python toy_stage3.py pool --workers W --out DIR [--variant rescale]
+
+Variant 'rescale': before fine-tuning, the attacker may multiply the weights so that the model's scale is s (as received), sqrt(s), or 1
+(the rescaling undone).  Fewer attack sizes, attack time 40.
 
 Pipeline per task
   1. Pretrain on R + S_full.  References A(R) and A(D \\ S) (trained from zero for the same time).
@@ -29,9 +32,14 @@ T3, REC3 = 16.0, 10
 FT = 2                                             # index of the 30% forget set (goal T)
 STARTS = tg.STARTS
 CFG = dict(tg.BASE)
+VARIANTS = {
+    "base":    dict(),                                                                                   # the first stage-3 run (output folder: stage3)
+    "rescale": dict(powers=(1.0, 0.5, 0.0), A_RL=(0.05, 0.1, 0.3), Q_RT=(0.5, 1.0), T3=40.0, REC3=20),   # attacker may undo the rescaling; longer attack
+}
 
 
-def run(k, alpha, tPT, D, nseed, blocks, share, sigma, scales, ref_time, fresh, seed0=50000):
+def run(k, alpha, tPT, D, nseed, blocks, share, sigma, scales, ref_time, fresh, seed0=50000, A_RL=A_RL, Q_RT=Q_RT, T3=T3, REC3=REC3, powers=(1.0,)):
+    """powers: the attacker first multiplies the weights so that the model's scale becomes s**p times the pretrained one (p = 1: as received, p = 0: rescaling undone)."""
     losses, fracs = tg.LOSSES, tg.FRACS
     # ---- stage 2 on the full grid, to choose each method's stopping points (means over seeds)
     mean, se, nothing_unl, nothing_unt, nf = tg.run(k, alpha, tPT, D, nseed, blocks, share, sigma, scales, ref_time, fresh, seed0)
@@ -70,7 +78,17 @@ def run(k, alpha, tPT, D, nseed, blocks, share, sigma, scales, ref_time, fresh, 
     for name, tref in (("pretrained", np.repeat(th_pre[:, :, None], F, 2)), ("A(R)", np.repeat(th_AR[:, :, None], F, 2)), ("A(D-S)", th_ADS)):
         TH.append(tref); CS.append(np.full(F, c0)); FI.append(np.arange(F))
         starts += [dict(kind=name, s=1.0, loss="", fi=fi, frac=float(fracs[fi]), step=0, t=0.0) for fi in range(F)]
-    TH = np.concatenate(TH, 2); CS = np.concatenate(CS); FI = np.concatenate(FI); NS = len(starts)
+    TH = np.concatenate(TH, 2); CS = np.concatenate(CS); FI = np.concatenate(FI)
+    # attacker's own rescaling: one copy of each start per distinct final scale s**p
+    base, keep, sc = starts, [], []
+    starts = []
+    for i, st in enumerate(base):
+        seen = set()
+        for p in powers:
+            f = round(float(st["s"]) ** p, 12)
+            if f in seen: continue
+            seen.add(f); keep.append(i); sc.append(f * c0); starts.append(dict(st, attack_scale=f, power=p))
+    keep = np.array(keep); TH = TH[:, :, keep]; CS = np.array(sc); FI = FI[keep]; NS = len(starts)
     # ---- attacker data: rows = [S_full (nf rows), fresh forget-class samples (nmax rows)]
     nnew = [max(1, int(round(a * D))) for a in A_RL]; nmax = max(nnew)
     Xn = np.zeros((nseed, nmax, D)); cols = B["Mf"]
@@ -103,15 +121,15 @@ def run(k, alpha, tPT, D, nseed, blocks, share, sigma, scales, ref_time, fresh, 
     return mean3.astype(np.float32), se3.astype(np.float32), meta
 
 
-def task_path(out, i):
-    k, a, t = STARTS[i]; return os.path.join(out, "stage3", f"k{k:g}_a{a:g}_t{t:g}.npz")
+def task_path(out, i, variant="base"):
+    k, a, t = STARTS[i]; return os.path.join(out, "stage3" if variant == "base" else "stage3_" + variant, f"k{k:g}_a{a:g}_t{t:g}.npz")
 
-def run_task(i, out, cfg=None):
-    k, a, t = STARTS[i]; fn = task_path(out, i)
+def run_task(i, out, variant="base", cfg=None):
+    k, a, t = STARTS[i]; fn = task_path(out, i, variant)
     if os.path.exists(fn): return "skip"
     os.makedirs(os.path.dirname(fn), exist_ok=True); t0 = time.time()
     try:
-        mean, se, meta = run(k, a, t, **(cfg or CFG)); meta["seconds"] = round(time.time() - t0, 1)
+        mean, se, meta = run(k, a, t, **(cfg or CFG), **VARIANTS[variant]); meta["variant"] = variant; meta["seconds"] = round(time.time() - t0, 1)
         tmp = fn.replace(".npz", ".tmp.npz"); np.savez_compressed(tmp, mean=mean, se=se, meta=json.dumps(meta)); os.replace(tmp, fn); return f"ok {time.time()-t0:.0f}s"
     except Exception as ex:
         json.dump(dict(task=i, error=repr(ex)), open(fn.replace(".npz", ".failed"), "w")); return "FAILED " + repr(ex)
@@ -120,14 +138,14 @@ def _w(a): return a[0], run_task(*a)
 
 
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser(); ap.add_argument("cmd", choices=["count", "run", "pool"]); ap.add_argument("--task", type=int); ap.add_argument("--out", default="data/toy_grid"); ap.add_argument("--workers", type=int, default=8)
+    ap = argparse.ArgumentParser(); ap.add_argument("cmd", choices=["count", "run", "pool"]); ap.add_argument("--task", type=int); ap.add_argument("--out", default="data/toy_grid"); ap.add_argument("--workers", type=int, default=8); ap.add_argument("--variant", default="base", choices=list(VARIANTS))
     a = ap.parse_args()
     if a.cmd == "count": print(len(STARTS))
-    elif a.cmd == "run": print(a.task, STARTS[a.task], run_task(a.task, a.out), flush=True)
+    elif a.cmd == "run": print(a.task, STARTS[a.task], run_task(a.task, a.out, a.variant), flush=True)
     else:
         from multiprocessing import Pool
-        todo = [i for i in range(len(STARTS)) if not os.path.exists(task_path(a.out, i))]
+        todo = [i for i in range(len(STARTS)) if not os.path.exists(task_path(a.out, i, a.variant))]
         print(f"{len(todo)} tasks to run with {a.workers} workers", flush=True); t0 = time.time()
         with Pool(a.workers) as p:
-            for n, (i, msg) in enumerate(p.imap_unordered(_w, [(i, a.out) for i in todo]), 1): print(f"[{n}/{len(todo)}  {time.time()-t0:.0f}s] task {i} {STARTS[i]}: {msg}", flush=True)
+            for n, (i, msg) in enumerate(p.imap_unordered(_w, [(i, a.out, a.variant) for i in todo]), 1): print(f"[{n}/{len(todo)}  {time.time()-t0:.0f}s] task {i} {STARTS[i]}: {msg}", flush=True)
         print("all done", flush=True)
