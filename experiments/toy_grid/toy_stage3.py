@@ -35,6 +35,8 @@ CFG = dict(tg.BASE)
 VARIANTS = {
     "base":    dict(),                                                                                   # the first stage-3 run (output folder: stage3)
     "rescale": dict(powers=(1.0, 0.5, 0.0), A_RL=(0.05, 0.1, 0.3), Q_RT=(0.5, 1.0), T3=40.0, REC3=20),   # attacker may undo the rescaling; longer attack
+    "noshared": dict(powers=(1.0, 0.5, 0.0), A_RL=(0.05, 0.1, 0.3), Q_RT=(0.5, 1.0), T3=40.0, REC3=20, blocks=(0.5, 0.0, 0.5)),   # same attacks, no shared features
+    "moreshared": dict(powers=(1.0, 0.5, 0.0), A_RL=(0.05, 0.1, 0.3), Q_RT=(0.5, 1.0), T3=40.0, REC3=20, blocks=(0.2, 0.6, 0.2)),  # same attacks, 60% shared features
 }
 
 
@@ -129,7 +131,7 @@ def run_task(i, out, variant="base", cfg=None):
     if os.path.exists(fn): return "skip"
     os.makedirs(os.path.dirname(fn), exist_ok=True); t0 = time.time()
     try:
-        mean, se, meta = run(k, a, t, **(cfg or CFG), **VARIANTS[variant]); meta["variant"] = variant; meta["seconds"] = round(time.time() - t0, 1)
+        mean, se, meta = run(k, a, t, **dict(cfg or CFG, **VARIANTS[variant])); meta["variant"] = variant; meta["seconds"] = round(time.time() - t0, 1)
         tmp = fn.replace(".npz", ".tmp.npz"); np.savez_compressed(tmp, mean=mean, se=se, meta=json.dumps(meta)); os.replace(tmp, fn); return f"ok {time.time()-t0:.0f}s"
     except Exception as ex:
         json.dump(dict(task=i, error=repr(ex)), open(fn.replace(".npz", ".failed"), "w")); return "FAILED " + repr(ex)
