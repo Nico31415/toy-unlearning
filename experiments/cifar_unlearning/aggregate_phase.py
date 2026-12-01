@@ -34,7 +34,7 @@ def _flat(prefix: str, d: Optional[Dict]) -> Dict:
 
 def collect(out_root: Path) -> Dict[str, pd.DataFrame]:
     rows: Dict[str, List[Dict]] = {k: [] for k in ("family", "phase", "phase_track", "phase_curve", "phase_relearn",
-                                                   "noise")}
+                                                   "phase_relearn_mix", "noise")}
     for p in sorted(out_root.glob("family/exp=*/seed=*/L=*/result.json")):
         r = _load(p)
         rows["family"].append({"exp": r["exp"], "seed": r["seed"], "L": r["L"], "loss": r["loss"],
@@ -55,11 +55,17 @@ def collect(out_root: Path) -> Dict[str, pd.DataFrame]:
             rows["phase_curve"].append({**key, **_flat("", point)})
         for q in sorted(p.parent.glob("relearn/n=*/result.json")):
             rows["phase_relearn"].append(_relearn_row(_load(q), key, str(p.parent.relative_to(out_root))))
+        for q in sorted(p.parent.glob("relearn_mix/n=*/result.json")):
+            rows["phase_relearn_mix"].append(_relearn_row(_load(q), key, str(p.parent.relative_to(out_root))))
     for q in sorted(out_root.glob("family/exp=*/seed=*/*/relearn/n=*/result.json")):
         r = _load(q)
         member = q.parents[2].name  # L=<L> or scratch
         rows["phase_relearn"].append(_relearn_row(r, {"exp": r["exp"], "seed": r["seed"], "loss": r["loss"]},
                                                   f"family/{member}"))
+    for q in sorted(out_root.glob("family/exp=*/seed=*/*/relearn_mix/n=*/result.json")):
+        r = _load(q)
+        rows["phase_relearn_mix"].append(_relearn_row(r, {"exp": r["exp"], "seed": r["seed"], "loss": r["loss"]},
+                                                      f"family/{q.parents[2].name}"))
     rows["noise"] = noise_rows(out_root)
     return {k: pd.DataFrame(v) for k, v in rows.items()}
 
@@ -70,7 +76,8 @@ def _relearn_row(r: Dict, key: Dict, source: str) -> Dict:
             "steps": r["relearn"]["steps"], "A_f10_after": curve[-1].get("A_f10") if curve else None,
             "A_r_after": curve[-1].get("A_r") if curve else None,
             # the curve at fixed attack costs (relearning with --rl_stop_rule budget)
-            **{f"A_f10_at{c['step']}": c.get("A_f10") for c in curve if c["step"] in (10, 50, 100, 200, 500, 1000)}}
+            **{f"A_f10_at{c['step']}": c.get("A_f10") for c in curve if c["step"] in (10, 50, 100, 200, 500, 1000)},
+            **{f"A_r_at{c['step']}": c.get("A_r") for c in curve if c["step"] in (10, 50, 100, 200, 500, 1000)}}
 
 
 def noise_rows(out_root: Path) -> List[Dict]:

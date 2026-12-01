@@ -629,7 +629,9 @@ def run_one(ctx, refs: References, out: Path, exp, seed, l_full, n_s, method, ta
 def stage_phase_relearn(ctx) -> None:
     """Relearn every saved U of (exp, seed, L_full) (full and readout arms; the linearised fine-tune has no weights
     to attack) and the references A(L_full - n_S), A(0) and a fresh network, on the first n_RL images of the attack
-    pool (forget images only, true labels), for every n_RL in --ph_nRL."""
+    pool (forget images only, true labels), for every n_RL in --ph_nRL.
+    With --ph_attack_retain true every attack step also takes a batch of retain images (true labels), for a fixed
+    budget of --rl_max_steps steps; the curve records forget and retain accuracy together."""
     from experiments.cifar_unlearning import run as R
 
     exp, seed, ph = ctx.args.exp, ctx.args.seed, ctx.cfg["ph"]
@@ -641,8 +643,36 @@ def stage_phase_relearn(ctx) -> None:
     base = ctx.out / "phase" / f"exp={exp}" / f"seed={seed}" / f"L={l_full}"
     sources = sorted(p.parent for p in base.glob("nS=*/m=*/t=*/arm=*/rescale=*/model_fp16.pt"))
     lefts = sorted({R.read_json(p / "result.json")["L_left"] for p in sources} | {0})
+    mixed = ph.attack_retain
+    sub = "relearn_mix" if mixed else "relearn"
+    if mixed:
+        rl, k = ctx.cfg["rl"], ctx.dataset.num_classes
+        x_ret, y_ret = ctx.train_subset(split.retain_order)
+        t_ret = onehot_targets(y_ret, k)
+        mix_cfg = dataclasses.replace(ctx.cfg["ul"], lr=rl.lr, momentum=rl.momentum, batch_size=rl.batch_size,
+                                      max_steps=rl.max_steps, eval_every=rl.eval_every, stop_rule="none")
+        mix_steps = [s for s in train_module.CURVE_STEPS if 0 < s <= rl.max_steps]
+
+    def attack_mixed(model, out: Path, freeze_bn: bool, n: int, label: str) -> None:
+        if R._done(out / "result.json", ctx, "phase_relearn"):
+            return
+        x, y = ctx.train_subset(attack[:n])
+        read = lambda: {"A_f10": accuracy(R.predict_logits(model, ev.x_test_forget), ev.y_test_forget),  # noqa: E731
+                        "A_r": accuracy(R.predict_logits(model, ev.x_test_retain), ev.y_test_retain)}
+        fit = fit_sources(model, [p for p in model.parameters() if p.requires_grad],
+                          [(x_ret, t_ret), (x, onehot_targets(y, k))], mix_cfg, loss_kind=ctx.loss,
+                          seed=R.derive_seed("phase-relearn-mix", exp, seed, label, n),
+                          eval_logits=lambda xs: R.predict_logits(model, xs),
+                          set_mode=lambda: set_train_mode(model, freeze_bn), log=R.log,
+                          loss_eval_max=ph.loss_eval_max, curve=read, curve_steps=mix_steps)
+        res = {"status": fit["status"], "steps": fit["steps"], "curve": fit["curve"],
+               "final_losses": fit["final_losses"], "seconds": fit["seconds"]}
+        R.write_json(out / "result.json", ctx.base_record(stage="phase_relearn", exp=exp, seed=seed, source=label,
+                                                          n_RL=n, relearn=res))
 
     def attack_one(model, out: Path, freeze_bn: bool, n: int, label: str) -> None:
+        if mixed:
+            return attack_mixed(model, out, freeze_bn, n, label)
         if R._done(out / "result.json", ctx, "phase_relearn"):
             return
         x, y = ctx.train_subset(attack[:n])
@@ -659,11 +689,11 @@ def stage_phase_relearn(ctx) -> None:
             raise SystemExit(f"--ph_nRL {n} must be in [1, {len(attack)}]")
         for src in sources:
             model = load_state(ctx.new_model(0), torch.load(src / "model_fp16.pt", map_location=ctx.device))
-            attack_one(model, src / "relearn" / f"n={n}", ctx.cfg["rl"].freeze_bn, n, str(src.relative_to(ctx.out)))
+            attack_one(model, src / sub / f"n={n}", ctx.cfg["rl"].freeze_bn, n, str(src.relative_to(ctx.out)))
         for L in lefts:
             model = ctx.load_model(family_dir(ctx, exp, seed, L, read=True) / "model.pt")
-            attack_one(model, family_dir(ctx, exp, seed, L) / "relearn" / f"n={n}", ctx.cfg["rl"].freeze_bn, n,
+            attack_one(model, family_dir(ctx, exp, seed, L) / sub / f"n={n}", ctx.cfg["rl"].freeze_bn, n,
                        f"family-L={L}")
         scratch = ctx.new_model(R.derive_seed("phase-scratch-init", exp, seed))
-        attack_one(scratch, ctx.out / "family" / f"exp={exp}" / f"seed={seed}" / "scratch" / "relearn" / f"n={n}",
+        attack_one(scratch, ctx.out / "family" / f"exp={exp}" / f"seed={seed}" / "scratch" / sub / f"n={n}",
                    False, n, "scratch")

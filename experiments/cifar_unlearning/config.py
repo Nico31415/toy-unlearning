@@ -145,6 +145,11 @@ class PhaseConfig:
     # references; no probes) at about this many log-spaced stage-2 steps, plus step 0 and the last step (0 = off).
     # They give the dynamics of stage 2 and, after the fact, any early-stopping rule. Written to fit["curve"].
     curve_points: int = 0
+    # Relearning attack with retain data: every attack step also takes a batch of retain images with their true
+    # labels. Without it, an attack on one forget class is degenerate: any network, even an untrained one, learns to
+    # answer that class for every input within a few steps (forget accuracy 1, retain accuracy 0). Results go to
+    # relearn_mix/ and phase_relearn_mix.csv.
+    attack_retain: bool = False
     # The linearised arm runs stage 2 at ul_lr times this.
     linear_lr_scale: float = 0.1
 

@@ -307,3 +307,21 @@ def test_stage2_curve(tmp_path):
     assert np.allclose(last.A_r_c, last.A_r) and np.allclose(last.d_ul2_c, last.d_ul2, rtol=1e-4, atol=1e-6)
     assert np.allclose(last.gap_S_iid_c, last.gap_S_iid, rtol=1e-4, atol=1e-6)
 
+
+
+def test_relearn_with_retain_data(tmp_path):
+    """--ph_attack_retain: the attack also trains on retain images; its curve (forget and retain accuracy at the
+    same steps) goes to phase_relearn_mix.csv, next to the forget-only attack's table."""
+    out = tmp_path / "out"
+    common = SYN + ["--out_root", str(out), "--rl_stop_rule", "budget", "--rl_classes", "all", "--rl_max_steps", "20"]
+    run.main(["family", "--exp", "pair-0-1", "--seed", "0", "--fam_L", "0", "10"] + common)
+    run.main(["phase", "--exp", "pair-0-1", "--seed", "0", "--ph_Lfull", "10", "--ph_nS", "10", "--ph_methods", "R",
+              "--ph_arms", "full", "--ph_S", "1", "0.3"] + common)
+    run.main(["phase_relearn", "--exp", "pair-0-1", "--seed", "0", "--ph_Lfull", "10", "--ph_nRL", "5", "10",
+              "--ph_attack_retain", "true"] + common)
+    aggregate_phase.main(["--out_root", str(out), "--dest", str(tmp_path / "csv")])
+    mix = pd.read_csv(tmp_path / "csv" / "phase_relearn_mix.csv")
+    # two stage-2 models, A(0) and a fresh network, each attacked with 5 and 10 images
+    assert len(mix) == 4 * 2 and (mix.steps == 20).all() and (mix.status == "budget").all()
+    assert mix["A_f10_at10"].notna().all() and mix["A_r_at10"].notna().all() and mix["A_r_after"].notna().all()
+    assert not (tmp_path / "csv" / "phase_relearn.csv").exists() or len(pd.read_csv(tmp_path / "csv" / "phase_relearn.csv")) == 0
