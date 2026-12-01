@@ -166,6 +166,13 @@ augmentation, BatchNorm unfrozen in stages 2 and 3). Run them in this order:
     bash experiments/cifar_unlearning/round.sh ph_e7      # after the stage-2 rounds: relearning attacks (E7)
     bash experiments/cifar_unlearning/round.sh ph_e9      # iid deletion to class removal: mix-7-ALPHA (E9), own family
     bash experiments/cifar_unlearning/round.sh ph_e10     # keep + forget loss, omega sweep (E10); needs ph_e0
+    bash experiments/cifar_unlearning/round.sh uu_quick   # unlearning a class vs untraining 10%: quick check (~2 GPU-h)
+    bash experiments/cifar_unlearning/round.sh uu         # the full round; predictions in rounds/uu_predictions.md
+
+`--ph_curve_points N` records light read-outs (test errors, the error on S's own images, membership AUC, distances to
+both references; no probes) at about N log-spaced stage-2 steps, into `phase_curve.csv`: the dynamics of stage 2, from
+which any early-stopping rule can be read afterwards. With `--ph_rs_mode all` or `weights` the BatchNorm running
+statistics are scaled with the conv weights, so the rescaled network is exact in eval mode from step 0.
 
 The probes (E8) run inside every `phase` job. Results land on the `results` branch under `<root>/phase/`: family.csv,
 phase.csv, phase_relearn.csv, noise.csv and figures (phase maps on axes in units of n_learn, residual decodability per

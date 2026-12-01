@@ -249,10 +249,12 @@ def forget_targets(kind: str, target: str, logits_oracle: Optional[torch.Tensor]
 
 def fit_sources(logits_of, params: List[torch.Tensor], sources: List[Tuple[torch.Tensor, torch.Tensor]],
                 cfg, *, loss_kind: str, seed: int, eval_logits, set_mode, log, loss_eval_max: int,
-                track=None, track_every: int = 0) -> Dict:
+                track=None, track_every: int = 0, curve=None, curve_steps: Optional[Sequence[int]] = None) -> Dict:
     """SGD (momentum) on `params`: every step takes one batch from each source (x, target rows) and adds the
     per-source mean `target_loss`. Checks every cfg.eval_every steps: every source's mean loss on at most
-    loss_eval_max rows; stop_rule "loss" stops when all are below cfg.retain_loss_threshold."""
+    loss_eval_max rows; stop_rule "loss" stops when all are below cfg.retain_loss_threshold.
+    `track` (the full read-outs) is called every track_every steps; `curve` (light read-outs) at step 0, at every
+    step in curve_steps and at the last step."""
     device = sources[0][0].device
     gen = torch.Generator().manual_seed(seed)
     streams = [_index_stream(len(x), cfg.batch_size, gen, device) for x, _ in sources]
@@ -267,6 +269,8 @@ def fit_sources(logits_of, params: List[torch.Tensor], sources: List[Tuple[torch
 
     history = [{"step": 0, "losses": check()}]
     tracked = [{"step": 0, **track()}] if track is not None and track_every else []
+    curve_at = set(curve_steps or []) if curve is not None else set()
+    curved = [{"step": 0, **curve()}] if curve_at else []
     status, step, start = "budget", 0, time.time()
     while step < cfg.max_steps:
         set_mode()
@@ -286,6 +290,8 @@ def fit_sources(logits_of, params: List[torch.Tensor], sources: List[Tuple[torch
         step += 1
         if track is not None and track_every and step % track_every == 0:
             tracked.append({"step": step, **track()})
+        if step in curve_at:
+            curved.append({"step": step, **curve()})
         if step % cfg.eval_every == 0 or step == cfg.max_steps:
             losses = check()
             history.append({"step": step, "loss": loss.item(), "losses": losses})
@@ -299,8 +305,10 @@ def fit_sources(logits_of, params: List[torch.Tensor], sources: List[Tuple[torch
                 break
     if cfg.stop_rule == "loss" and status == "budget":
         status = "step_cap"
+    if curve_at and status != "diverged" and curved[-1]["step"] != step:
+        curved.append({"step": step, **curve()})  # the run ended between two curve steps (the stop rule fired)
     log(f"stage 2: {status} after {step} steps, source losses {[round(v, 5) for v in history[-1]['losses']]}")
-    return {"status": status, "steps": step, "history": history, "tracked": tracked,
+    return {"status": status, "steps": step, "history": history, "tracked": tracked, "curve": curved,
             "final_losses": history[-1]["losses"], "seconds": time.time() - start}
 
 
@@ -436,6 +444,57 @@ def member_metrics(ctx, fwd: Forward, refs: References, l_full: int, n_s: int, x
     return out
 
 
+def log_steps(n_points: int, max_steps: int) -> List[int]:
+    """About n_points steps, log-spaced from 1 to max_steps (duplicates at the small end are merged)."""
+    if n_points <= 0 or max_steps <= 0:
+        return []
+    return sorted({int(round(v)) for v in np.geomspace(1, max_steps, n_points)})
+
+
+def light_metrics(ctx, fwd: Forward, refs: References, l_full: int, n_s: int, x_s: torch.Tensor, y_s: torch.Tensor,
+                  pair, cache: Dict) -> Dict:
+    """The read-outs of one point of the stage-2 curve (--ph_curve_points): no probes, three forward passes.
+      A_f10, A_r, A_r_kept        accuracy on held-out forget-class and kept-class test images
+      loss_f_test, loss_r_test    mean true-label loss on those images (the generalisation errors)
+      d_ut2, d_ul2, d_ad2         as in `measure`: squared output distance to A(D minus S), A(0) and A(D) on the
+                                  forget-class test images, normalised by ||A(D) - A(0)||^2
+      per part of S (cls, iid):   acc_S, loss_S, gap_S (loss on S minus loss on held-out images of the same kind;
+                                  an untrained model has gap 0), mia (membership AUC, 0.5 = untrained), r_S_ut
+                                  (0 = A(D minus S)'s outputs on S, 1 = A(D)'s), as in `member_metrics`.
+    `cache` holds what does not change during the run (the references' outputs)."""
+    loss, ev = ctx.loss, refs.ev
+    if not cache:
+        ref = {name: refs.logits(L) for name, L in (("ad", l_full), ("ut", l_full - n_s), ("ul", 0))}
+        cache["zf"] = {k: _z(v["f"], loss) for k, v in ref.items()}
+        cache["norm_f"] = _msd(cache["zf"]["ad"], cache["zf"]["ul"])
+        in_pair = torch.isin(y_s, torch.as_tensor(list(pair), device=y_s.device))
+        cache["parts"] = {part: sel for part, sel in (("cls", in_pair), ("iid", ~in_pair)) if sel.any()}
+        cache["zs"] = {name: _z(ModelForward(refs.model(L))(x_s)[0], loss)
+                       for name, L in (("ad", l_full), ("ut", l_full - n_s))}
+    zf, norm_f = cache["zf"], max(cache["norm_f"], 1e-12)
+    lo_f, _ = fwd(ev.x_test_forget)
+    lo_r, _ = fwd(ev.x_test_retain)
+    lo_s, _ = fwd(x_s)
+    uf, us = _z(lo_f, loss), _z(lo_s, loss)
+    l_f = per_sample_loss(lo_f, ev.y_test_forget, loss)
+    l_r = per_sample_loss(lo_r, ev.y_test_retain, loss)
+    l_s = per_sample_loss(lo_s, y_s, loss)
+    out = {"A_f10": accuracy(lo_f, ev.y_test_forget), "A_r": accuracy(lo_r, ev.y_test_retain),
+           "A_r_kept": kept_class_accuracy(lo_r, ev.y_test_retain, pair),
+           "loss_f_test": l_f.mean().item(), "loss_r_test": l_r.mean().item(),
+           "d_ut2": _msd(uf, zf["ut"]) / norm_f, "d_ul2": _msd(uf, zf["ul"]) / norm_f,
+           "d_ad2": _msd(uf, zf["ad"]) / norm_f}
+    held = {"cls": l_f, "iid": l_r}
+    for part, sel in cache["parts"].items():
+        out[f"acc_S_{part}"] = accuracy(lo_s[sel], y_s[sel])
+        out[f"loss_S_{part}"] = l_s[sel].mean().item()
+        out[f"gap_S_{part}"] = out[f"loss_S_{part}"] - held[part].mean().item()
+        out[f"mia_{part}"] = auc(-l_s[sel], -held[part])
+        out[f"r_S_ut_{part}"] = (_msd(us[sel], cache["zs"]["ut"][sel])
+                                 / max(_msd(cache["zs"]["ad"][sel], cache["zs"]["ut"][sel]), 1e-12))
+    return out
+
+
 # --------------------------------------------------------------------------- stage: phase
 
 def stage_phase(ctx) -> None:
@@ -483,7 +542,9 @@ def run_one(ctx, refs: References, out: Path, exp, seed, l_full, n_s, method, ta
     ul, ph = ctx.cfg["ul"], ctx.cfg["ph"]
     model = ctx.load_model(refs.path(l_full))
     if S != 1.0:
-        rescale_(model, ctx.args.ph_rs_mode, S=S)
+        # "all" and "weights" scale the conv weights, so the BatchNorm running statistics are scaled with them: the
+        # rescaled network is then exact in eval mode from step 0 (in train mode BatchNorm uses batch statistics anyway)
+        rescale_(model, ctx.args.ph_rs_mode, S=S, scale_bn_stats=ctx.args.ph_rs_mode in ("all", "weights"))
     neg = target == "neg"
     keep_scale = (1.0 + rho) if neg else 1.0
     retain_rows = [(x_ret, onehot_targets(y_ret, k, keep_scale))]
@@ -538,9 +599,12 @@ def run_one(ctx, refs: References, out: Path, exp, seed, l_full, n_s, method, ta
     if arm == "linear" and ph.linear_lr_scale != 1.0:
         # the linearised network has no ReLU saturation to damp large steps: R at S = 1 blew up at ul_lr 1e-3
         ul = dataclasses.replace(ul, lr=ul.lr * ph.linear_lr_scale)
+    curve, cache = None, {}
+    if ph.curve_points > 0:
+        curve = lambda: light_metrics(ctx, fwd_now(), refs, l_full, n_s, x_s, y_s, pair, cache)  # noqa: E731
     fit = fit_sources(logits_of, params, sources, ul, loss_kind=ctx.loss, seed=seed2, eval_logits=eval_logits,
                       set_mode=set_mode, log=R.log, loss_eval_max=ph.loss_eval_max, track=track,
-                      track_every=ph.track_every)
+                      track_every=ph.track_every, curve=curve, curve_steps=log_steps(ph.curve_points, ul.max_steps))
     metrics = measure(ctx, fwd_now(), refs, l_full, n_s, pair)
     try:
         metrics.update(member_metrics(ctx, fwd_now(), refs, l_full, n_s, x_s, y_s, pair))

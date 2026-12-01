@@ -268,3 +268,42 @@ def test_done_tolerates_options_added_later(tmp_path):
         run._done(path, ctx, "family"); assert False
     except SystemExit:
         pass
+
+
+def test_stage2_curve(tmp_path):
+    """--ph_curve_points: light read-outs at step 0, at log-spaced steps and at the last step, for both parts of S;
+    they end up in phase_curve.csv and agree with the final read-outs of the run."""
+    from experiments.cifar_unlearning.phase import log_steps
+    assert log_steps(0, 30) == [] and log_steps(5, 30)[0] == 1 and log_steps(5, 30)[-1] == 30
+    assert log_steps(30, 3000) == sorted(set(log_steps(30, 3000))) and len(log_steps(30, 3000)) >= 20
+    out = tmp_path / "out"
+    common = SYN + ["--out_root", str(out), "--n_forget", "60", "--n_probe", "20", "--ph_n_attack", "10",
+                    "--ph_curve_points", "5"]
+    for exp in ("mix-1-0.5", "mix-1-0"):
+        run.main(["family", "--exp", exp, "--seed", "0", "--fam_L", "0", "6", "12"] + common)
+    run.main(["phase", "--exp", "mix-1-0.5", "--seed", "0", "--ph_Lfull", "12", "--ph_nS", "6", "--ph_methods", "F", "R",
+              "--ph_targets", "ybar", "--ph_arms", "full", "--ph_S", "1", "0.3"] + common)
+    run.main(["phase", "--exp", "mix-1-0", "--seed", "0", "--ph_Lfull", "12", "--ph_nS", "12", "--ph_methods", "F",
+              "--ph_targets", "ybar", "oracle", "--ph_arms", "full", "--ph_rs_mode", "all", "--ph_S", "1", "0.5"] + common)
+    aggregate_phase.main(["--out_root", str(out), "--dest", str(tmp_path / "csv")])
+    cur = pd.read_csv(tmp_path / "csv" / "phase_curve.csv")
+    ph = pd.read_csv(tmp_path / "csv" / "phase.csv")
+    assert len(ph) == 4 + 4
+    steps = [0] + log_steps(5, 30)
+    for _, g in cur.groupby(["exp", "method", "target", "rs_mode", "S"]):
+        assert list(g.step) == steps
+    half = cur[cur.exp == "mix-1-0.5"]
+    for col in ("A_f10", "A_r", "loss_f_test", "loss_r_test", "d_ut2", "d_ul2", "d_ad2", "acc_S_cls", "loss_S_cls",
+                "gap_S_cls", "mia_cls", "r_S_ut_cls", "acc_S_iid", "gap_S_iid", "mia_iid", "r_S_ut_iid"):
+        assert half[col].notna().all(), col
+    iid = cur[cur.exp == "mix-1-0"]
+    assert iid.gap_S_iid.notna().all() and ("gap_S_cls" not in iid.columns or iid.gap_S_cls.isna().all())
+    # step 0 without rescaling is A(D) itself: no distance to A(D), and its outputs on S are A(D)'s (r_S_ut = 1)
+    start = cur[(cur.step == 0) & (cur.S == 1.0)]
+    assert (start.d_ad2.abs() < 1e-6).all() and np.allclose(start.r_S_ut_iid, 1.0, atol=1e-4)
+    # the last curve point is the model that the final read-outs describe
+    last = cur[cur.step == 30].merge(ph, on=["exp", "method", "target", "rs_mode", "S"], suffixes=("_c", ""))
+    assert len(last) == len(ph)
+    assert np.allclose(last.A_r_c, last.A_r) and np.allclose(last.d_ul2_c, last.d_ul2, rtol=1e-4, atol=1e-6)
+    assert np.allclose(last.gap_S_iid_c, last.gap_S_iid, rtol=1e-4, atol=1e-6)
+

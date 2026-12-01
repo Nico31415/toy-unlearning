@@ -3,7 +3,8 @@
     python experiments/cifar_unlearning/aggregate_phase.py --out_root data/cifar_unlearning/<root> --dest <dir>
 
 Writes family.csv, phase.csv (one row per stage-2 run; every distance, accuracy and layer read-out), phase_track.csv
-(read-outs during stage 2, with --ph_track_every), phase_relearn.csv and noise.csv: the distance between family members
+(read-outs during stage 2, with --ph_track_every), phase_curve.csv (the light read-outs at log-spaced steps, with
+--ph_curve_points), phase_relearn.csv and noise.csv: the distance between family members
 of different seeds, the seed-noise floor that sets eta (normalised like the phase distances).
 """
 from __future__ import annotations
@@ -32,7 +33,8 @@ def _flat(prefix: str, d: Optional[Dict]) -> Dict:
 
 
 def collect(out_root: Path) -> Dict[str, pd.DataFrame]:
-    rows: Dict[str, List[Dict]] = {k: [] for k in ("family", "phase", "phase_track", "phase_relearn", "noise")}
+    rows: Dict[str, List[Dict]] = {k: [] for k in ("family", "phase", "phase_track", "phase_curve", "phase_relearn",
+                                                   "noise")}
     for p in sorted(out_root.glob("family/exp=*/seed=*/L=*/result.json")):
         r = _load(p)
         rows["family"].append({"exp": r["exp"], "seed": r["seed"], "L": r["L"], "loss": r["loss"],
@@ -49,6 +51,8 @@ def collect(out_root: Path) -> Dict[str, pd.DataFrame]:
                               **_flat("", r["metrics"]), "dir": str(p.parent.relative_to(out_root))})
         for point in r["fit"].get("tracked", []):
             rows["phase_track"].append({**key, **_flat("", point)})
+        for point in r["fit"].get("curve", []):
+            rows["phase_curve"].append({**key, **_flat("", point)})
         for q in sorted(p.parent.glob("relearn/n=*/result.json")):
             rows["phase_relearn"].append(_relearn_row(_load(q), key, str(p.parent.relative_to(out_root))))
     for q in sorted(out_root.glob("family/exp=*/seed=*/*/relearn/n=*/result.json")):

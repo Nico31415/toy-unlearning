@@ -141,6 +141,10 @@ class PhaseConfig:
     loss_eval_max: int = 2000
     # Read-outs (probes, distances) every this many stage-2 steps (0 = only at the end).
     track_every: int = 0
+    # Light read-outs (errors on held-out test images and on S's own training images, membership, distances to the
+    # references; no probes) at about this many log-spaced stage-2 steps, plus step 0 and the last step (0 = off).
+    # They give the dynamics of stage 2 and, after the fact, any early-stopping rule. Written to fit["curve"].
+    curve_points: int = 0
     # The linearised arm runs stage 2 at ul_lr times this.
     linear_lr_scale: float = 0.1
 
