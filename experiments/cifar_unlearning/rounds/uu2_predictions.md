@@ -28,8 +28,8 @@ Fine-tuning runs 5000 steps (the uu numbers quoted below are at 3000).
 | B1 | R does nothing at c = 1: the loss gap on F and the membership AUC stay at A(D)'s values. | uu T1 |
 | B2 | Shrinking (c < 1) with R partly untrains F, because the network refits D minus F from a smaller start: the gap moves toward 0, but test accuracy drops by more than the reference's, increasingly as c falls. | toy: shrinking pulls toward a retrain, at a cost at finite budget; uu T5 (c = 0.5 hurt) |
 | B3 | F/ybar overshoots: the gap crosses 0 and keeps going; it crosses sooner for smaller n_F. | uu T2, T4, T6 |
-| B4 | F/oracle_ut converges to the reference without early stopping for every n_F: r_F_ut well below 1 and falling, no overshoot. | uu T7 (shown only for n_F = all) |
-| B5 | Shrinking does not help F/oracle_ut: the target already fixes the end point, and shrinking only adds the retain-accuracy cost. | toy: with the right target the start matters little |
+| B4 (not run) | F/oracle_ut converges to the reference without early stopping for every n_F: r_F_ut well below 1 and falling, no overshoot. | uu T7 (shown only for n_F = all) |
+| B5 (not run) | Shrinking does not help F/oracle_ut: the target already fixes the end point, and shrinking only adds the retain-accuracy cost. | toy: with the right target the start matters little |
 
 ## Comparing the settings (same D, same n_F)
 

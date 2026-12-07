@@ -7,7 +7,6 @@
 #   - the same forget-set sizes in both: n_F in {100, 300, 1000, 3000}
 #   - rescaling: every parameter times c (mode all, Anguita et al.'s c_FT), c in {0.125, 0.25, 0.35, 0.5, 1, 1.5, 2,
 #     5, 10}: shrinking and growing; no logit-only rescaling
-#   - setting 2's oracle target is oracle_ut: the untraining reference A(D minus F)'s own outputs, for every n_F
 #   - relearning attacks (setting 1) mix a retain batch into every step (the uu_relearn fix)
 # Setting 1's pretraining family is identical to uu's (same split, same recipe), so it is read from uu's root when it
 # is there (--family_root) and trained here otherwise. Setting 2's family is trained here.
@@ -38,9 +37,10 @@ submit --array=0-$((2 * ns - 1)) ${DEP1[@]+"${DEP1[@]}"} $L phase $A --family_ro
   --nfulls 3000 --methods F R $NS --ph_targets ybar neg $RS $DYN
 P1=$LAST
 
-# setting 2: untraining 3000 random images. Losses: R, F with the uniform target, F with the reference's outputs.
+# setting 2: untraining 3000 random images. Losses: R and F with the uniform target. (The reference-output target
+# oracle_ut is implemented but not run: it needs the retrained model, which an untraining method would not have.)
 submit --array=0-$((2 * ns - 1)) --dependency=afterok:$FAM2 $L phase $A --exps rand-7 --seeds $SEEDS \
-  --nfulls 3000 --methods F R $NS --ph_targets ybar oracle_ut $RS $DYN
+  --nfulls 3000 --methods F R $NS --ph_targets ybar $RS $DYN
 
 # relearning attacks on every setting-1 model, its references and a fresh network: horse + retain batches, 1000 steps.
 # RELEARN=0 skips them (unlearning only); running the round again later with RELEARN=1 adds them, since every finished
