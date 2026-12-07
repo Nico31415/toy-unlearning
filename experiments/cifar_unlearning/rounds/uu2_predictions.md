@@ -50,5 +50,5 @@ toy model's large-initialisation (lazy) side, where fine-tuning moves the weight
 | R1 | After the same attack, every unlearned model sits between the two references in A_f: below A(D) attacked, above A(R) attacked (except possibly R at the smallest c). | toy |
 | R2 | R at c <= 0.25 relearns about as slowly as A(R) for small n_RL (10 to 100), and falls behind A(R) at large n_RL. | toy: strong shrinking tracks A(R) for small attacks |
 | R3 | With a forget term, A_f after the attack is close to the unshrunk value at c = 0.5 and improves only at c <= 0.25. | toy: moderate shrinking adds little once there is a forget term |
-| R5 | Growing (c > 1) relearns fastest, at least as fast as A(D) itself. | toy: lazy fine-tuning leaves the pretrained solution in place |
 | R4 | Models whose features still separate horses (probe near 0.96) relearn fastest: relearning speed tracks the probe, not A_f before the attack. | uu: hidden, not removed |
+| R5 | Growing (c > 1) relearns fastest, at least as fast as A(D) itself. | toy: lazy fine-tuning leaves the pretrained solution in place |
