@@ -5,8 +5,8 @@
 #       setting 1, mix-7-1  the 3000 horses (the class)
 #       setting 2, rand-7   3000 images of D drawn stratified from all ten classes (300 per class, horses included)
 #   - the same forget-set sizes in both: n_F in {100, 300, 1000, 3000}
-#   - rescaling: every parameter times c (mode all, Anguita et al.'s c_FT), c in {1, 0.5, 0.35, 0.25, 0.125};
-#     no logit-only rescaling
+#   - rescaling: every parameter times c (mode all, Anguita et al.'s c_FT), c in {0.125, 0.25, 0.35, 0.5, 1, 1.5, 2,
+#     5, 10}: shrinking and growing; no logit-only rescaling
 #   - setting 2's oracle target is oracle_ut: the untraining reference A(D minus F)'s own outputs, for every n_F
 #   - relearning attacks (setting 1) mix a retain batch into every step (the uu_relearn fix)
 # Setting 1's pretraining family is identical to uu's (same split, same recipe), so it is read from uu's root when it
@@ -16,7 +16,7 @@ OLD=data/cifar_unlearning/mseaug_uu
 source experiments/cifar_unlearning/rounds/_phase.sh
 A="$A --n_probe 1000 --n_forget 3000"
 DYN="--ul_stop_rule none --ul_lr 1e-3 --ul_eval_every 100 --ul_max_steps 3000 --ph_curve_points 30 $BN"
-RS="--ph_arms full --ph_rs_mode all --ph_c 1 0.5 0.35 0.25 0.125"
+RS="--ph_arms full --ph_rs_mode all --ph_c 0.125 0.25 0.35 0.5 1 1.5 2 5 10"
 NS="--ph_nF 100 300 1000 3000"
 ns=$(echo $SEEDS | wc -w)
 

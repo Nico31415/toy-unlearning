@@ -32,6 +32,17 @@ class (mix-7-1). Setting 2: F_full = 3000 stratified random images of D (rand-7)
 | C1 | The untraining target is much smaller in setting 2: A(D) and A(D minus F) differ little on test images, while in setting 1 A(D) and A(R) differ by a whole class. | the class is shared structure; random images are not |
 | C2 | Shrinking helps setting 1 (removing a class) and hurts setting 2 (removing random images), at the same c and n_F. | toy: unlearning and untraining want opposite things from rescaling |
 
+## Growing the weights (c > 1; added 7 December, before the round)
+
+c > 1 multiplies the outputs by about c^2 (100 at c = 10) and slows every convolution relative to its size by c^2: the
+toy model's large-initialisation (lazy) side, where fine-tuning moves the weights little.
+
+| # | Prediction | Basis |
+|---|---|---|
+| D1 | Setting 1: growing makes unlearning harder. With R, A_f stays at least as high as at c = 1; with F/ybar it still reaches about 0 (the head alone can do it), but the stage-4 probe stays at A(D)'s value. | toy: lazy fine-tuning changes the features least |
+| D2 | Setting 2: growing does not help untraining. R still does nothing; F/oracle_ut converges more slowly than at c = 1, because the outputs start far from every target. | toy: in the lazy limit forget-to-zero untrains in function space, but here every output starts c^2 too large |
+| D3 | At c = 5 and 10 the loss starts about c^4 times higher; some runs may diverge at lr 1e-3 (the run is then marked diverged and kept in the table). Retain accuracy at a fixed budget falls with c on this side as well. | the loss is quadratic in the outputs |
+
 ## Relearning (setting 1; every attack step mixes a horse batch and a retain batch)
 
 | # | Prediction | Basis |
@@ -39,4 +50,5 @@ class (mix-7-1). Setting 2: F_full = 3000 stratified random images of D (rand-7)
 | R1 | After the same attack, every unlearned model sits between the two references in A_f: below A(D) attacked, above A(R) attacked (except possibly R at the smallest c). | toy |
 | R2 | R at c <= 0.25 relearns about as slowly as A(R) for small n_RL (10 to 100), and falls behind A(R) at large n_RL. | toy: strong shrinking tracks A(R) for small attacks |
 | R3 | With a forget term, A_f after the attack is close to the unshrunk value at c = 0.5 and improves only at c <= 0.25. | toy: moderate shrinking adds little once there is a forget term |
+| R5 | Growing (c > 1) relearns fastest, at least as fast as A(D) itself. | toy: lazy fine-tuning leaves the pretrained solution in place |
 | R4 | Models whose features still separate horses (probe near 0.96) relearn fastest: relearning speed tracks the probe, not A_f before the attack. | uu: hidden, not removed |
