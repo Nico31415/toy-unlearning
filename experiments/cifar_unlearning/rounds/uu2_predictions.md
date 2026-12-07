@@ -2,8 +2,8 @@
 
 From the diagonal-network model and the `uu` round (`claude/cifar_uu_round_results_2026-12-01.md`). Notation: D the
 48,000 pretraining images, F_full the 3000-image forget pool, F the n_F images given to the method, A(X) a network
-trained from scratch on X, c the factor on every parameter (logits scale by about c^2). Setting 1: S_full = the horse
-class (mix-7-1). Setting 2: S_full = 3000 stratified random images of D (rand-7). Both settings pretrain on the same D.
+trained from scratch on X, c the factor on every parameter (logits scale by about c^2). Setting 1: F_full = the horse
+class (mix-7-1). Setting 2: F_full = 3000 stratified random images of D (rand-7). Both settings pretrain on the same D.
 
 ## Setting 1: unlearning the horse class (reference A(R), never saw a horse)
 
@@ -20,7 +20,7 @@ class (mix-7-1). Setting 2: S_full = 3000 stratified random images of D (rand-7)
 | # | Prediction | Basis |
 |---|---|---|
 | B1 | R does nothing at c = 1: the loss gap on F and the membership AUC stay at A(D)'s values. | uu T1 |
-| B2 | Shrinking (c < 1) with R partly untrains F, because the network refits D minus S from a smaller start: the gap moves toward 0, but test accuracy drops by more than the reference's, increasingly as c falls. | toy: shrinking pulls toward a retrain, at a cost at finite budget; uu T5 (c = 0.5 hurt) |
+| B2 | Shrinking (c < 1) with R partly untrains F, because the network refits D minus F from a smaller start: the gap moves toward 0, but test accuracy drops by more than the reference's, increasingly as c falls. | toy: shrinking pulls toward a retrain, at a cost at finite budget; uu T5 (c = 0.5 hurt) |
 | B3 | F/ybar overshoots: the gap crosses 0 and keeps going; it crosses sooner for smaller n_F. | uu T2, T4, T6 |
 | B4 | F/oracle_ut converges to the reference without early stopping for every n_F: r_F_ut well below 1 and falling, no overshoot. | uu T7 (shown only for n_F = all) |
 | B5 | Shrinking does not help F/oracle_ut: the target already fixes the end point, and shrinking only adds the retain-accuracy cost. | toy: with the right target the start matters little |
