@@ -41,6 +41,10 @@ P1=$LAST
 submit --array=0-$((2 * ns - 1)) --dependency=afterok:$FAM2 $L phase $A --exps rand-7 --seeds $SEEDS \
   --nfulls 3000 --methods F R $NS --ph_targets ybar oracle_ut $RS $DYN
 
-# relearning attacks on every setting-1 model, its references and a fresh network: horse + retain batches, 1000 steps
-submit --array=0-$((ns - 1)) --dependency=afterok:$P1 $L phase_relearn $A --family_root $FAM1_ROOT --exps mix-7-1 \
-  --seeds $SEEDS --nfulls 3000 --ph_nRL 10 30 100 300 1000 --ph_attack_retain true $RL
+# relearning attacks on every setting-1 model, its references and a fresh network: horse + retain batches, 1000 steps.
+# RELEARN=0 skips them (unlearning only); running the round again later with RELEARN=1 adds them, since every finished
+# run is skipped.
+if [[ "${RELEARN:-1}" == "1" ]]; then
+  submit --array=0-$((ns - 1)) --dependency=afterok:$P1 $L phase_relearn $A --family_root $FAM1_ROOT --exps mix-7-1 \
+    --seeds $SEEDS --nfulls 3000 --ph_nRL 10 30 100 300 1000 --ph_attack_retain true $RL
+fi
