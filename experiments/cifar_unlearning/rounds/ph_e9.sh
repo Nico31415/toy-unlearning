@@ -10,6 +10,6 @@ source experiments/cifar_unlearning/rounds/_phase.sh
 A="$A --n_probe 1000 --n_forget 3000"
 ns=$(echo $SEEDS | wc -w)
 FAM="0 100 300 1000 2000 2700 3000"
-submit --array=0-$((4 * ns * 7 - 1)) $L family $A --exps $EXP_MIX --seeds $SEEDS --fam_Ls $FAM
+submit --array=0-$((4 * ns * 7 - 1)) $L family $A --exps $EXP_MIX --seeds $SEEDS --fam_npools $FAM
 submit --array=0-$((4 * ns * 3 - 1)) --dependency=afterok:$LAST $L phase $A --exps $EXP_MIX --seeds $SEEDS \
-  --Lfulls 3000 --methods F FR R --ph_nS 300 1000 3000 --ph_targets ybar oracle --ph_arms full --ph_S 1 0.1 $UL
+  --nfulls 3000 --methods F FR R --ph_nF 300 1000 3000 --ph_targets ybar oracle --ph_arms full --ph_rs_mode function --ph_c 1 0.1 $UL

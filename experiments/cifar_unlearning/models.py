@@ -1,4 +1,4 @@
-"""ResNet-18 with the CIFAR stem, BatchNorm handling, and the S-rescaling infrastructure."""
+"""ResNet-18 with the CIFAR stem, BatchNorm handling, and the rescaling infrastructure (every parameter times c, etc.)."""
 from __future__ import annotations
 
 from typing import Dict
@@ -45,8 +45,8 @@ class PlainNet(nn.Module):
 
     Every path from input to output passes through every weight layer once, so multiplying every weight by c
     multiplies the logits by c^L (L = number of weight layers). A ResNet has no such property: its identity skips
-    bypass the residual branch's weights. This is the network in which the toy's rescaling (function times S) is
-    exact: `rescale_(mode="function")` multiplies each weight by S^(1/L).
+    bypass the residual branch's weights. This is the network in which the toy's rescaling (function times c) is
+    exact: `rescale_(mode="function")` multiplies each weight by c^(1/L).
     `widths` lists conv widths, "M" a 2x2 max pool; the classifier is one bias-free Linear named `fc`.
     """
 
@@ -135,36 +135,36 @@ def _head(model: nn.Module) -> nn.Linear:
 
 
 @torch.no_grad()
-def rescale_(model: nn.Module, mode: str = "none", S: float = 1.0,
+def rescale_(model: nn.Module, mode: str = "none", c: float = 1.0,
              alpha_body: float = 1.0, alpha_head: float = 1.0, scale_bn_stats: bool = False) -> None:
     """Rescale a trained model in place, before unlearning.
 
     none       no change
-    all        every parameter times S, including biases and BatchNorm affine
+    all        every parameter times c, including biases and BatchNorm affine
                parameters (the `finetune_scaling` convention of Lippl & Lindsey)
-    weights    every conv and linear weight times S; biases and BatchNorm untouched
+    weights    every conv and linear weight times c; biases and BatchNorm untouched
     body_head  every conv weight times alpha_body and the final linear layer
                (weight and bias) times alpha_head; the analogue of the toy's
                (alpha_in, alpha_out) layer rescaling
-    function   the network's function times S, the toy's rescaling (beta -> S beta): in a homogeneous PlainNet
-               every weight times S^(1/L), spread over all layers like the toy's sqrt(S) on both layers; in
-               any other network (BatchNorm, residual) only the head (weight and bias) times S, the one way to
+    function   the network's function times c, the toy's rescaling (beta -> c beta): in a homogeneous PlainNet
+               every weight times c^(1/L), spread over all layers like the toy's sqrt(c) on both layers; in
+               any other network (BatchNorm, residual) only the head (weight and bias) times c, the one way to
                scale the logits exactly
 
     BatchNorm running statistics are buffers and are never touched here. With frozen
     BatchNorm they are fixed, so rescaling conv weights changes the network's
     function; use `recalibrate_bn` to recompute them from data, or `scale_bn_stats` to scale them
     exactly (mean times c, variance times c^2, with c the factor on the BN's pre-activation: the conv's factor, and
-    for "all" an extra S on every BN but the stem's, because every BN output is scaled by S there; the BN affine
+    for "all" an extra c on every BN but the stem's, because every BN output is scaled by c there; the BN affine
     parameters are scaled as well, as always).
     """
     if mode not in RESCALE_MODES:
         raise ValueError(f"unknown rescale mode {mode!r}; expected one of {RESCALE_MODES}")
     if scale_bn_stats:
         # c = the factor on a BN's pre-activation: the conv weights' factor times that of the conv's input. In `all` every BN
-        # output is scaled by S too (gamma, beta), so the input of every conv but the first (the image) is scaled by S.
-        conv = {"all": S, "weights": S, "body_head": alpha_body}.get(mode, 1.0)
-        inputs = S if mode == "all" else 1.0
+        # output is scaled by c too (gamma, beta), so the input of every conv but the first (the image) is scaled by c.
+        conv = {"all": c, "weights": c, "body_head": alpha_body}.get(mode, 1.0)
+        inputs = c if mode == "all" else 1.0
         stem = True
         for module in model.modules():
             if isinstance(module, _BatchNorm) and module.running_mean is not None:
@@ -174,23 +174,23 @@ def rescale_(model: nn.Module, mode: str = "none", S: float = 1.0,
                 stem = False
     if mode == "function":
         if isinstance(model, PlainNet):
-            factor = S ** (1.0 / homogeneity_degree(model))
+            factor = c ** (1.0 / homogeneity_degree(model))
             for module in model.modules():
                 if isinstance(module, (nn.Conv2d, nn.Linear)):
                     module.weight.mul_(factor)
         else:
             head = _head(model)
-            head.weight.mul_(S)
+            head.weight.mul_(c)
             if head.bias is not None:
-                head.bias.mul_(S)
+                head.bias.mul_(c)
         return
     if mode == "all":
         for p in model.parameters():
-            p.mul_(S)
+            p.mul_(c)
     elif mode == "weights":
         for module in model.modules():
             if isinstance(module, (nn.Conv2d, nn.Linear)):
-                module.weight.mul_(S)
+                module.weight.mul_(c)
     elif mode == "body_head":
         for module in model.modules():
             if isinstance(module, nn.Conv2d):
@@ -201,11 +201,11 @@ def rescale_(model: nn.Module, mode: str = "none", S: float = 1.0,
             head.bias.mul_(alpha_head)
 
 
-def is_identity_rescale(mode: str, S: float, alpha_body: float, alpha_head: float) -> bool:
+def is_identity_rescale(mode: str, c: float, alpha_body: float, alpha_head: float) -> bool:
     if mode == "none":
         return True
     if mode in ("all", "weights", "function"):
-        return S == 1.0
+        return c == 1.0
     return alpha_body == 1.0 and alpha_head == 1.0
 
 

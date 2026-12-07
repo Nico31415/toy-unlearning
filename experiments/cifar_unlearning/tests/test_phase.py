@@ -35,13 +35,13 @@ def test_homogeneous_rescaling():
     net = build_model("tiny_plain", 10)
     x = torch.randn(4, 3, 32, 32)
     before = net(x)
-    rescale_(net, "function", S=0.3)
+    rescale_(net, "function", c=0.3)
     assert homogeneity_degree(net) == 3
     assert torch.allclose(net(x), 0.3 * before, atol=1e-5)
     res = build_model("tiny", 10)  # BatchNorm net: "function" scales only the head, which scales the logits too
     res.eval()
     b2 = res(x)
-    rescale_(res, "function", S=2.0)
+    rescale_(res, "function", c=2.0)
     assert torch.allclose(res(x), 2.0 * b2, atol=1e-5)
 
 
@@ -85,17 +85,17 @@ def phase_run(tmp_path_factory):
     out = root / "out"
     common = SYN + ["--out_root", str(out)]
     for seed in ("0", "1"):
-        run.main(["family", "--exp", "pair-0-1", "--seed", seed, "--fam_L", "0", "6", "10"] + common)
-    run.main(["family", "--exp", "pair-0-1", "--seed", "0", "--fam_L", "10"] + common)  # skipped
-    run.main(["phase", "--exp", "pair-0-1", "--seed", "0", "--ph_Lfull", "10", "--ph_nS", "4", "10",
+        run.main(["family", "--exp", "pair-0-1", "--seed", seed, "--fam_npool", "0", "6", "10"] + common)
+    run.main(["family", "--exp", "pair-0-1", "--seed", "0", "--fam_npool", "10"] + common)  # skipped
+    run.main(["phase", "--exp", "pair-0-1", "--seed", "0", "--ph_nfull", "10", "--ph_nF", "4", "10",
               "--ph_methods", "F", "FR", "R", "--ph_targets", "ybar", "neg", "oracle", "approx",
-              "--ph_arms", "full", "readout", "linear", "--ph_S", "1", "0.5"] + common)
-    run.main(["phase", "--exp", "pair-0-1", "--seed", "1", "--ph_Lfull", "10", "--ph_nS", "4",
+              "--ph_arms", "full", "readout", "linear", "--ph_rs_mode", "function", "--ph_c", "1", "0.5"] + common)
+    run.main(["phase", "--exp", "pair-0-1", "--seed", "1", "--ph_nfull", "10", "--ph_nF", "4",
               "--ph_methods", "F", "--ph_targets", "ybar"] + common)
-    run.main(["phase", "--exp", "pair-0-1", "--seed", "0", "--ph_Lfull", "10", "--ph_nS", "4",
+    run.main(["phase", "--exp", "pair-0-1", "--seed", "0", "--ph_nfull", "10", "--ph_nF", "4",
               "--ph_methods", "F", "--ph_targets", "ybar", "--ph_track_every", "10",
               "--out_root", str(root / "track"), "--family_root", str(out)] + SYN)
-    run.main(["phase_relearn", "--exp", "pair-0-1", "--seed", "0", "--ph_Lfull", "10", "--ph_nRL", "5", "20"] + common)
+    run.main(["phase_relearn", "--exp", "pair-0-1", "--seed", "0", "--ph_nfull", "10", "--ph_nRL", "5", "20"] + common)
     csv = root / "csv"
     aggregate_phase.main(["--out_root", str(out), "--dest", str(csv)])
     aggregate_phase.main(["--out_root", str(root / "track"), "--dest", str(root / "csv_track")])
@@ -107,20 +107,20 @@ def test_phase_tables(phase_run):
     fam = pd.read_csv(phase_run["csv"] / "family.csv")
     assert len(fam) == 6 and {"probe_block1", "probe_block2", "pr_block2", "A_f10"} <= set(fam.columns)
     ph = pd.read_csv(phase_run["csv"] / "phase.csv")
-    # seed 0: 2 n_S x (F, FR: 4 targets; R: 1) x 3 arms x 2 S = 2 * 9 * 6 = 108; seed 1: 1
+    # seed 0: 2 n_F x (F, FR: 4 targets; R: 1) x 3 arms x 2 c = 2 * 9 * 6 = 108; seed 1: 1
     assert len(ph) == 109
     assert set(ph.method) == {"F", "FR", "R"} and set(ph.arm) == {"full", "readout", "linear"}
     assert set(ph[ph.method == "R"].target) == {"-"}
     for col in ("d_ut2", "d_ul2", "d_ref2", "d_noop_ut2", "A_f10", "A_f10_refit", "probe_block2", "frozen_block2", "cka_ad_block2",
                 "ensd_ad_block2", "amp_block2", "rho_amp_block2", "ref_amp_block2_ad"):
         assert ph[col].notna().all(), col
-    # n_S = L_full: S = S_full, so A(D minus S) is A(0) and the two references coincide
-    full = ph[ph.n_S == 10]
+    # n_F = n_full: F = F_full, so A(D minus F) is A(0) and the two references coincide
+    full = ph[ph.n_F == 10]
     assert (full.d_ref2.abs() < 1e-6).all() and np.allclose(full.d_ut2, full.d_ul2)
-    assert np.allclose(full.d_noop_ut2, 1.0)  # A(D minus S) = A(0): the do-nothing distance is the normaliser
+    assert np.allclose(full.d_noop_ut2, 1.0)  # A(D minus F) = A(0): the do-nothing distance is the normaliser
     noise = pd.read_csv(phase_run["csv"] / "noise.csv")
-    assert set(noise.L) == {0, 6, 10}
-    assert noise[noise.L == 0].d2.isna().all() and noise[noise.L > 0].d2.notna().all()  # A(0) - A(0) normalises to 0/0
+    assert set(noise.n_pool) == {0, 6, 10}
+    assert noise[noise.n_pool == 0].d2.isna().all() and noise[noise.n_pool > 0].d2.notna().all()  # A(0) - A(0) normalises to 0/0
     rel = pd.read_csv(phase_run["csv"] / "phase_relearn.csv")
     # every full/readout model (72 of seed 0's 108) x 2 attack sizes, plus A(6), A(0) and scratch x 2
     assert len(rel) == 72 * 2 + 3 * 2
@@ -137,12 +137,12 @@ def test_phase_figures(phase_run):
 
 def test_phase_rejects_bad_settings(phase_run):
     common = SYN + ["--out_root", str(phase_run["out"])]
-    with pytest.raises(SystemExit):  # n_S larger than L_full
-        run.main(["phase", "--exp", "pair-0-1", "--seed", "0", "--ph_Lfull", "6", "--ph_nS", "7"] + common)
+    with pytest.raises(SystemExit):  # n_F larger than n_full
+        run.main(["phase", "--exp", "pair-0-1", "--seed", "0", "--ph_nfull", "6", "--ph_nF", "7"] + common)
     with pytest.raises(SystemExit):  # family member missing
-        run.main(["phase", "--exp", "pair-0-1", "--seed", "0", "--ph_Lfull", "10", "--ph_nS", "3"] + common)
+        run.main(["phase", "--exp", "pair-0-1", "--seed", "0", "--ph_nfull", "10", "--ph_nF", "3"] + common)
     with pytest.raises(SystemExit):  # unknown method
-        run.main(["phase", "--exp", "pair-0-1", "--seed", "0", "--ph_Lfull", "10", "--ph_methods", "X"] + common)
+        run.main(["phase", "--exp", "pair-0-1", "--seed", "0", "--ph_nfull", "10", "--ph_methods", "X"] + common)
 
 
 def test_mix_split():
@@ -163,21 +163,21 @@ def test_mix_split():
 def test_mix_phase(tmp_path):
     out = tmp_path / "out"
     common = SYN + ["--out_root", str(out), "--n_forget", "60", "--n_probe", "20", "--ph_n_attack", "10"]
-    run.main(["family", "--exp", "mix-1-0.5", "--seed", "0", "--fam_L", "0", "6", "12"] + common)
-    run.main(["phase", "--exp", "mix-1-0.5", "--seed", "0", "--ph_Lfull", "12", "--ph_nS", "6",
+    run.main(["family", "--exp", "mix-1-0.5", "--seed", "0", "--fam_npool", "0", "6", "12"] + common)
+    run.main(["phase", "--exp", "mix-1-0.5", "--seed", "0", "--ph_nfull", "12", "--ph_nF", "6",
               "--ph_methods", "F", "R", "--ph_targets", "ybar", "--ph_arms", "full"] + common)
-    run.main(["family", "--exp", "mix-1-0", "--seed", "0", "--fam_L", "0", "6", "12"] + common)
-    run.main(["phase", "--exp", "mix-1-0", "--seed", "0", "--ph_Lfull", "12", "--ph_nS", "6",
+    run.main(["family", "--exp", "mix-1-0", "--seed", "0", "--fam_npool", "0", "6", "12"] + common)
+    run.main(["phase", "--exp", "mix-1-0", "--seed", "0", "--ph_nfull", "12", "--ph_nF", "6",
               "--ph_methods", "R", "--ph_arms", "full"] + common)
     aggregate_phase.main(["--out_root", str(out), "--dest", str(tmp_path / "csv")])
     ph = pd.read_csv(tmp_path / "csv" / "phase.csv")
     half = ph[ph.exp == "mix-1-0.5"]
-    assert (half.n_S_cls == 3).all() and (half.n_S_iid == 3).all()
-    for col in ("mia_cls", "mia_iid", "ref_ut_mia_iid", "ref_ad_mia_iid", "r_S_ut_iid", "r_S_ut_cls", "gap_S_iid",
-                "acc_S_iid"):
+    assert (half.n_F_cls == 3).all() and (half.n_F_iid == 3).all()
+    for col in ("mia_cls", "mia_iid", "ref_ut_mia_iid", "ref_ad_mia_iid", "r_F_ut_iid", "r_F_ut_cls", "gap_F_iid",
+                "acc_F_iid"):
         assert half[col].notna().all(), col
     iid = ph[ph.exp == "mix-1-0"]
-    assert (iid.n_S_iid == 6).all() and "n_S_cls" not in iid.columns or iid.n_S_cls.isna().all()
+    assert (iid.n_F_iid == 6).all() and "n_F_cls" not in iid.columns or iid.n_F_cls.isna().all()
     # F's clean retain set keeps the pool's iid images left in D: 6 pool images left, 3 of them iid
     res = json.loads(next((out / "phase").glob("exp=mix-1-0.5/**/m=F/**/result.json")).read_text())
     assert res["n_retain_rows"] == res_retain(out) + 3
@@ -192,8 +192,8 @@ def test_mix_plot(tmp_path):
     out = tmp_path / "out"
     common = SYN + ["--out_root", str(out), "--n_forget", "60", "--n_probe", "20", "--ph_n_attack", "10"]
     for exp in ("mix-1-0", "mix-1-0.5"):
-        run.main(["family", "--exp", exp, "--seed", "0", "--fam_L", "0", "6", "12"] + common)
-        run.main(["phase", "--exp", exp, "--seed", "0", "--ph_Lfull", "12", "--ph_nS", "6",
+        run.main(["family", "--exp", exp, "--seed", "0", "--fam_npool", "0", "6", "12"] + common)
+        run.main(["phase", "--exp", exp, "--seed", "0", "--ph_nfull", "12", "--ph_nF", "6",
                   "--ph_methods", "R", "--ph_arms", "full"] + common)
     aggregate_phase.main(["--out_root", str(out), "--dest", str(tmp_path / "csv")])
     plot_phase.main(["--src", str(tmp_path / "csv"), "--dest", str(tmp_path / "fig")])
@@ -203,10 +203,10 @@ def test_mix_plot(tmp_path):
 def test_relearn_budget(tmp_path):
     out = tmp_path / "out"
     common = SYN + ["--out_root", str(out)]
-    run.main(["family", "--exp", "pair-0-1", "--seed", "0", "--fam_L", "0", "10"] + common)
-    run.main(["phase", "--exp", "pair-0-1", "--seed", "0", "--ph_Lfull", "10", "--ph_nS", "10", "--ph_methods", "R",
+    run.main(["family", "--exp", "pair-0-1", "--seed", "0", "--fam_npool", "0", "10"] + common)
+    run.main(["phase", "--exp", "pair-0-1", "--seed", "0", "--ph_nfull", "10", "--ph_nF", "10", "--ph_methods", "R",
               "--ph_arms", "full"] + common)
-    run.main(["phase_relearn", "--exp", "pair-0-1", "--seed", "0", "--ph_Lfull", "10", "--ph_nRL", "5",
+    run.main(["phase_relearn", "--exp", "pair-0-1", "--seed", "0", "--ph_nfull", "10", "--ph_nRL", "5",
               "--rl_stop_rule", "budget", "--rl_classes", "all", "--rl_max_steps", "20", "--rl_loss_threshold", "100"]
              + common)
     aggregate_phase.main(["--out_root", str(out), "--dest", str(tmp_path / "csv")])
@@ -218,8 +218,8 @@ def test_relearn_budget(tmp_path):
 def test_keep_forget_omega(tmp_path):
     out = tmp_path / "out"
     common = SYN + ["--out_root", str(out)]
-    run.main(["family", "--exp", "pair-0-1", "--seed", "0", "--fam_L", "0", "4", "10"] + common)
-    run.main(["phase", "--exp", "pair-0-1", "--seed", "0", "--ph_Lfull", "10", "--ph_nS", "6", "--ph_methods", "F", "R",
+    run.main(["family", "--exp", "pair-0-1", "--seed", "0", "--fam_npool", "0", "4", "10"] + common)
+    run.main(["phase", "--exp", "pair-0-1", "--seed", "0", "--ph_nfull", "10", "--ph_nF", "6", "--ph_methods", "F", "R",
               "--ph_targets", "ybar", "--ph_omegas", "0.5", "1", "--ph_arms", "full"] + common)
     aggregate_phase.main(["--out_root", str(out), "--dest", str(tmp_path / "csv")])
     ph = pd.read_csv(tmp_path / "csv" / "phase.csv")
@@ -280,32 +280,32 @@ def test_stage2_curve(tmp_path):
     common = SYN + ["--out_root", str(out), "--n_forget", "60", "--n_probe", "20", "--ph_n_attack", "10",
                     "--ph_curve_points", "5"]
     for exp in ("mix-1-0.5", "mix-1-0"):
-        run.main(["family", "--exp", exp, "--seed", "0", "--fam_L", "0", "6", "12"] + common)
-    run.main(["phase", "--exp", "mix-1-0.5", "--seed", "0", "--ph_Lfull", "12", "--ph_nS", "6", "--ph_methods", "F", "R",
-              "--ph_targets", "ybar", "--ph_arms", "full", "--ph_S", "1", "0.3"] + common)
-    run.main(["phase", "--exp", "mix-1-0", "--seed", "0", "--ph_Lfull", "12", "--ph_nS", "12", "--ph_methods", "F",
-              "--ph_targets", "ybar", "oracle", "--ph_arms", "full", "--ph_rs_mode", "all", "--ph_S", "1", "0.5"] + common)
+        run.main(["family", "--exp", exp, "--seed", "0", "--fam_npool", "0", "6", "12"] + common)
+    run.main(["phase", "--exp", "mix-1-0.5", "--seed", "0", "--ph_nfull", "12", "--ph_nF", "6", "--ph_methods", "F", "R",
+              "--ph_targets", "ybar", "--ph_arms", "full", "--ph_rs_mode", "function", "--ph_c", "1", "0.3"] + common)
+    run.main(["phase", "--exp", "mix-1-0", "--seed", "0", "--ph_nfull", "12", "--ph_nF", "12", "--ph_methods", "F",
+              "--ph_targets", "ybar", "oracle", "--ph_arms", "full", "--ph_rs_mode", "all", "--ph_c", "1", "0.5"] + common)
     aggregate_phase.main(["--out_root", str(out), "--dest", str(tmp_path / "csv")])
     cur = pd.read_csv(tmp_path / "csv" / "phase_curve.csv")
     ph = pd.read_csv(tmp_path / "csv" / "phase.csv")
     assert len(ph) == 4 + 4
     steps = [0] + log_steps(5, 30)
-    for _, g in cur.groupby(["exp", "method", "target", "rs_mode", "S"]):
+    for _, g in cur.groupby(["exp", "method", "target", "rs_mode", "c"]):
         assert list(g.step) == steps
     half = cur[cur.exp == "mix-1-0.5"]
-    for col in ("A_f10", "A_r", "loss_f_test", "loss_r_test", "d_ut2", "d_ul2", "d_ad2", "acc_S_cls", "loss_S_cls",
-                "gap_S_cls", "mia_cls", "r_S_ut_cls", "acc_S_iid", "gap_S_iid", "mia_iid", "r_S_ut_iid"):
+    for col in ("A_f10", "A_r", "loss_f_test", "loss_r_test", "d_ut2", "d_ul2", "d_ad2", "acc_F_cls", "loss_F_cls",
+                "gap_F_cls", "mia_cls", "r_F_ut_cls", "acc_F_iid", "gap_F_iid", "mia_iid", "r_F_ut_iid"):
         assert half[col].notna().all(), col
     iid = cur[cur.exp == "mix-1-0"]
-    assert iid.gap_S_iid.notna().all() and ("gap_S_cls" not in iid.columns or iid.gap_S_cls.isna().all())
-    # step 0 without rescaling is A(D) itself: no distance to A(D), and its outputs on S are A(D)'s (r_S_ut = 1)
-    start = cur[(cur.step == 0) & (cur.S == 1.0)]
-    assert (start.d_ad2.abs() < 1e-6).all() and np.allclose(start.r_S_ut_iid, 1.0, atol=1e-4)
+    assert iid.gap_F_iid.notna().all() and ("gap_F_cls" not in iid.columns or iid.gap_F_cls.isna().all())
+    # step 0 without rescaling is A(D) itself: no distance to A(D), and its outputs on S are A(D)'s (r_F_ut = 1)
+    start = cur[(cur.step == 0) & (cur.c == 1.0)]
+    assert (start.d_ad2.abs() < 1e-6).all() and np.allclose(start.r_F_ut_iid, 1.0, atol=1e-4)
     # the last curve point is the model that the final read-outs describe
-    last = cur[cur.step == 30].merge(ph, on=["exp", "method", "target", "rs_mode", "S"], suffixes=("_c", ""))
+    last = cur[cur.step == 30].merge(ph, on=["exp", "method", "target", "rs_mode", "c"], suffixes=("_c", ""))
     assert len(last) == len(ph)
     assert np.allclose(last.A_r_c, last.A_r) and np.allclose(last.d_ul2_c, last.d_ul2, rtol=1e-4, atol=1e-6)
-    assert np.allclose(last.gap_S_iid_c, last.gap_S_iid, rtol=1e-4, atol=1e-6)
+    assert np.allclose(last.gap_F_iid_c, last.gap_F_iid, rtol=1e-4, atol=1e-6)
 
 
 
@@ -314,10 +314,10 @@ def test_relearn_with_retain_data(tmp_path):
     same steps) goes to phase_relearn_mix.csv, next to the forget-only attack's table."""
     out = tmp_path / "out"
     common = SYN + ["--out_root", str(out), "--rl_stop_rule", "budget", "--rl_classes", "all", "--rl_max_steps", "20"]
-    run.main(["family", "--exp", "pair-0-1", "--seed", "0", "--fam_L", "0", "10"] + common)
-    run.main(["phase", "--exp", "pair-0-1", "--seed", "0", "--ph_Lfull", "10", "--ph_nS", "10", "--ph_methods", "R",
-              "--ph_arms", "full", "--ph_S", "1", "0.3"] + common)
-    run.main(["phase_relearn", "--exp", "pair-0-1", "--seed", "0", "--ph_Lfull", "10", "--ph_nRL", "5", "10",
+    run.main(["family", "--exp", "pair-0-1", "--seed", "0", "--fam_npool", "0", "10"] + common)
+    run.main(["phase", "--exp", "pair-0-1", "--seed", "0", "--ph_nfull", "10", "--ph_nF", "10", "--ph_methods", "R",
+              "--ph_arms", "full", "--ph_rs_mode", "function", "--ph_c", "1", "0.3"] + common)
+    run.main(["phase_relearn", "--exp", "pair-0-1", "--seed", "0", "--ph_nfull", "10", "--ph_nRL", "5", "10",
               "--ph_attack_retain", "true"] + common)
     aggregate_phase.main(["--out_root", str(out), "--dest", str(tmp_path / "csv")])
     mix = pd.read_csv(tmp_path / "csv" / "phase_relearn_mix.csv")
@@ -348,11 +348,27 @@ def test_rand_phase_keeps_left_pool_images(tmp_path):
     """Method F on rand-C keeps every pool image left in D in its retain rows, class C included."""
     out = tmp_path / "out"
     common = SYN + ["--out_root", str(out), "--n_forget", "20", "--n_probe", "20", "--ph_n_attack", "10"]
-    run.main(["family", "--exp", "rand-1", "--seed", "0", "--fam_L", "0", "10", "20"] + common)
-    run.main(["phase", "--exp", "rand-1", "--seed", "0", "--ph_Lfull", "20", "--ph_nS", "10",
+    run.main(["family", "--exp", "rand-1", "--seed", "0", "--fam_npool", "0", "10", "20"] + common)
+    run.main(["phase", "--exp", "rand-1", "--seed", "0", "--ph_nfull", "20", "--ph_nF", "10",
               "--ph_methods", "F", "R", "--ph_targets", "ybar", "oracle_ut", "--ph_arms", "full", "--ph_rs_mode", "all",
-              "--ph_S", "0.5"] + common)
+              "--ph_c", "0.5"] + common)
     assert next((out / "phase").glob("exp=rand-1/**/t=oracle_ut/**/result.json"), None) is not None
     res = json.loads(next((out / "phase").glob("exp=rand-1/**/m=F/t=ybar/**/result.json")).read_text())
     split = np.load(next((out / "splits" / "exp=rand-1").glob("*.npz")))
     assert res["n_retain_rows"] == len(split["retain_order"]) + 10
+
+
+def test_old_family_layout_is_read(tmp_path):
+    """A family written before the renaming (folders L=<n>) is still found through --family_root, and the
+    aggregator reads it with the new column names."""
+    old, new = tmp_path / "old", tmp_path / "new"
+    common = SYN + ["--n_forget", "20", "--n_probe", "20", "--ph_n_attack", "10"]
+    run.main(["family", "--exp", "mix-1-1", "--seed", "0", "--fam_npool", "0", "10", "20", "--out_root", str(old)] + common)
+    for d in sorted((old / "family" / "exp=mix-1-1" / "seed=0").glob("npool=*")):
+        d.rename(d.with_name("L=" + d.name[len("npool="):]))
+    run.main(["phase", "--exp", "mix-1-1", "--seed", "0", "--ph_nfull", "20", "--ph_nF", "10", "--ph_methods", "R",
+              "--ph_arms", "full", "--family_root", str(old), "--out_root", str(new)] + common)
+    assert next((new / "phase").glob("exp=mix-1-1/seed=0/nfull=20/nF=10/m=R/**/result.json"), None) is not None
+    aggregate_phase.main(["--out_root", str(old), "--dest", str(tmp_path / "csv")])
+    fam = pd.read_csv(tmp_path / "csv" / "family.csv")
+    assert sorted(fam.n_pool) == [0, 10, 20]

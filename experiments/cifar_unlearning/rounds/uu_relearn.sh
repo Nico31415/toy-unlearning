@@ -10,5 +10,5 @@ ROOT=data/cifar_unlearning/mseaug_uu
 source experiments/cifar_unlearning/rounds/_phase.sh
 A="$A --n_probe 1000 --n_forget 4500"
 ns=$(echo $SEEDS | wc -w)
-submit --array=0-$((ns - 1)) $L phase_relearn $A --exps mix-7-1 --seeds $SEEDS --Lfulls 3000 \
+submit --array=0-$((ns - 1)) $L phase_relearn $A --exps mix-7-1 --seeds $SEEDS --nfulls 3000 \
   --ph_nRL 10 30 100 300 1000 --ph_attack_retain true $RL

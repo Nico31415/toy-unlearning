@@ -12,9 +12,9 @@ Stages, in order:
                      (--forget_sizes n1 n2 ...: n forget images and the whole retain set instead)
     references       --exp E --seed S              relearn Pretrained, Retrain and Scratch at every fraction
     represent        --exp E --seed S              CKA and k-NN analysis of every saved model (post hoc)
-    family           --exp E --seed S --fam_L L..  pretraining family A(L) (phase experiments, see phase.py)
-    phase            --exp E --seed S --ph_Lfull L stage-2 grid from A(L) with distances and layer read-outs
-    phase_relearn    --exp E --seed S --ph_Lfull L relearning attacks from the phase models and the references
+    family           --exp E --seed S --fam_npool n..  pretraining family A(n) (phase experiments, see phase.py)
+    phase            --exp E --seed S --ph_nfull n     stage-2 grid from A(n_full) with distances and layer read-outs
+    phase_relearn    --exp E --seed S --ph_nfull n     relearning attacks from the phase models and the references
 
 E is "random", "pair-A-B" or "class-K" (one forgotten class; phase experiments only need a class split).
 
@@ -755,22 +755,28 @@ def build_parser() -> argparse.ArgumentParser:
                              "on forget rows, uniform on retain rows); folders t=<n>")
     parser.add_argument("--ul_from", type=int, default=None,
                         help="relearn_sweep: the number of unlearning rows of the unlearned model to relearn")
-    parser.add_argument("--fam_L", type=int, nargs="+", default=None,
-                        help="family: train A(L) for each L (every retain image plus the first L forget images)")
-    parser.add_argument("--ph_Lfull", type=int, default=None, help="phase, phase_relearn: |S_full| (L of A(D))")
+    # old names of these flags (--fam_L, --ph_Lfull, --ph_nS, --ph_S) are kept as aliases so older rounds still parse
+    parser.add_argument("--fam_npool", "--fam_L", dest="fam_npool", type=int, nargs="+", default=None,
+                        help="family: train A(n) for each n (every retain image plus the first n forget-pool images)")
+    parser.add_argument("--ph_nfull", "--ph_Lfull", dest="ph_nfull", type=int, default=None,
+                        help="phase, phase_relearn: n_full = |F_full|, the forget-pool images in A(D)")
     parser.add_argument("--family_root", type=str, default=None,
                         help="phase, phase_relearn: read the pretraining family from this root instead of --out_root")
-    parser.add_argument("--ph_nS", type=int, nargs="+", default=[100], help="phase: forget-set sizes n_S")
+    parser.add_argument("--ph_nF", "--ph_nS", dest="ph_nF", type=int, nargs="+", default=[100],
+                        help="phase: forget-set sizes n_F = |F|")
     parser.add_argument("--ph_methods", nargs="+", default=["F"], help="phase: F, FR and/or R")
-    parser.add_argument("--ph_targets", nargs="+", default=["ybar"], help="phase: ybar, neg, oracle and/or approx")
+    parser.add_argument("--ph_targets", nargs="+", default=["ybar"],
+                        help="phase: ybar, neg, oracle, oracle_ut and/or approx")
     parser.add_argument("--ph_omegas", nargs="+", type=float, default=[1.0],
                         help="phase, methods F/FR: the keep + forget loss. Each forget image keeps a term on its true label "
                              "(weight mu_r) besides the forget term (weight mu_f); by Lemma 1 that is one target "
                              "(1 - omega) onehot + omega g, omega = mu_f / (mu_r + mu_f). 1 = pure relabelling (default)")
     parser.add_argument("--ph_arms", nargs="+", default=["full"], help="phase: full, readout and/or linear")
-    parser.add_argument("--ph_S", type=float, nargs="+", default=[1.0], help="phase: rescaling factors")
-    parser.add_argument("--ph_rs_mode", default="function",
-                        help="phase: rescaling mode (function: the logits times S, as in the toy; see models.rescale_)")
+    parser.add_argument("--ph_c", "--ph_S", dest="ph_c", type=float, nargs="+", default=[1.0],
+                        help="phase: rescaling factors c")
+    parser.add_argument("--ph_rs_mode", default="all",
+                        help="phase: rescaling mode (all: every parameter times c, Anguita et al.'s c_FT; "
+                             "see models.rescale_)")
     parser.add_argument("--ph_nRL", type=int, nargs="+", default=[10, 30, 100, 300, 1000],
                         help="phase_relearn: attack sizes")
     parser.add_argument("--n_pairs", type=int, default=3)

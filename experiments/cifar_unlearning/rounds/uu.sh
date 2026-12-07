@@ -25,25 +25,25 @@ DYN="--ul_stop_rule none --ul_lr 1e-3 --ul_eval_every 100 --ul_max_steps 3000 --
 ns=$(echo $SEEDS | wc -w)
 
 # pretraining families: A(L_full), A(0) and A(L_full - n_S) for every n_S
-submit --array=0-$((5 * ns - 1)) $L family $A --exps mix-7-1 --seeds $SEEDS --fam_Ls 0 2000 2700 2900 3000
+submit --array=0-$((5 * ns - 1)) $L family $A --exps mix-7-1 --seeds $SEEDS --fam_npools 0 2000 2700 2900 3000
 FAM1=$LAST
-submit --array=0-$((4 * ns - 1)) $L family $A --exps mix-7-0 --seeds $SEEDS --fam_Ls 0 3000 4050 4500
+submit --array=0-$((4 * ns - 1)) $L family $A --exps mix-7-0 --seeds $SEEDS --fam_npools 0 3000 4050 4500
 FAM2=$LAST
 
 # setting 1: unlearning a class
-submit --array=0-$((2 * ns - 1)) --dependency=afterok:$FAM1 $L phase $A --exps mix-7-1 --seeds $SEEDS --Lfulls 3000 \
-  --methods F R --ph_nS 100 300 1000 3000 --ph_targets ybar neg --ph_arms full --ph_S 1 0.3 0.1 0.03 $DYN
+submit --array=0-$((2 * ns - 1)) --dependency=afterok:$FAM1 $L phase $A --exps mix-7-1 --seeds $SEEDS --nfulls 3000 \
+  --methods F R --ph_nF 100 300 1000 3000 --ph_targets ybar neg --ph_arms full --ph_rs_mode function --ph_c 1 0.3 0.1 0.03 $DYN
 P1=$LAST
-submit --array=0-$((2 * ns - 1)) --dependency=afterok:$FAM1 $L phase $A --exps mix-7-1 --seeds $SEEDS --Lfulls 3000 \
-  --methods F R --ph_nS 100 300 1000 3000 --ph_targets ybar --ph_arms full --ph_rs_mode all --ph_S 0.5 0.25 $DYN
+submit --array=0-$((2 * ns - 1)) --dependency=afterok:$FAM1 $L phase $A --exps mix-7-1 --seeds $SEEDS --nfulls 3000 \
+  --methods F R --ph_nF 100 300 1000 3000 --ph_targets ybar --ph_arms full --ph_rs_mode all --ph_c 0.5 0.25 $DYN
 P1ALL=$LAST
 
 # setting 2: untraining 10% of the data
-submit --array=0-$((2 * ns - 1)) --dependency=afterok:$FAM2 $L phase $A --exps mix-7-0 --seeds $SEEDS --Lfulls 4500 \
-  --methods F R --ph_nS 450 1500 4500 --ph_targets ybar oracle --ph_arms full --ph_S 1 0.3 0.1 $DYN
-submit --array=0-$((2 * ns - 1)) --dependency=afterok:$FAM2 $L phase $A --exps mix-7-0 --seeds $SEEDS --Lfulls 4500 \
-  --methods F R --ph_nS 450 1500 4500 --ph_targets ybar --ph_arms full --ph_rs_mode all --ph_S 0.5 $DYN
+submit --array=0-$((2 * ns - 1)) --dependency=afterok:$FAM2 $L phase $A --exps mix-7-0 --seeds $SEEDS --nfulls 4500 \
+  --methods F R --ph_nF 450 1500 4500 --ph_targets ybar oracle --ph_arms full --ph_rs_mode function --ph_c 1 0.3 0.1 $DYN
+submit --array=0-$((2 * ns - 1)) --dependency=afterok:$FAM2 $L phase $A --exps mix-7-0 --seeds $SEEDS --nfulls 4500 \
+  --methods F R --ph_nF 450 1500 4500 --ph_targets ybar --ph_arms full --ph_rs_mode all --ph_c 0.5 $DYN
 
 # relearning attacks on the class models (setting 1)
 submit --array=0-$((ns - 1)) --dependency=afterok:$P1:$P1ALL $L phase_relearn $A --exps mix-7-1 --seeds $SEEDS \
-  --Lfulls 3000 --ph_nRL 10 100 1000 $RL
+  --nfulls 3000 --ph_nRL 10 100 1000 $RL

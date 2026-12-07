@@ -173,8 +173,16 @@ augmentation, BatchNorm unfrozen in stages 2 and 3). Run them in this order:
 
 `rand-C` (setting 2 of uu2): the training data are exactly those of `mix-C-1` for the same seed (every other-class image
 plus the class-C images left after P_f and the attack pool); the forget pool is `--n_forget` images of that data in
-stratified order, from every class. Method F keeps every pool image left in D, class C included. Target `oracle_ut`
-uses A(D minus S)'s own outputs on S for every n_S (`oracle` uses A(D minus S_full)'s).
+stratified order, from every class. Method F keeps every pool image left in D, class C included.
+
+Names (renamed 7 December 2026): F_full is the forget pool with n_full images (`--ph_nfull`, `--nfulls`; old
+`--ph_Lfull`, `--Lfulls`), F the forget set with n_F images (`--ph_nF`; old `--ph_nS`), A(n) the network trained on
+the retain set plus the first n pool images (`--fam_npool`, `--fam_npools`, folders `npool=<n>`; old `--fam_L`,
+`--fam_Ls`, `L=<n>`), c the rescaling factor (`--ph_c`; old `--ph_S`). Output folders `nfull=<n>/nF=<n>/` and
+`rescale=<mode>-c<c>`; table columns n_pool, n_full, n_F, n_left, c, acc_F_*, gap_F_*, loss_F_*, r_F_ut_*. The old
+flags still parse, old folders are still read (family through --family_root too), and the aggregator writes old
+results with the new column names. `--ph_rs_mode` now defaults to `all`; older rounds name `function` explicitly. Target `oracle_ut`
+uses A(D minus F)'s own outputs on F for every n_F (`oracle` uses A(D minus F_full)'s).
 
 `--ph_curve_points N` records light read-outs (test errors, the error on S's own images, membership AUC, distances to
 both references; no probes) at about N log-spaced stage-2 steps, into `phase_curve.csv`: the dynamics of stage 2, from
@@ -186,8 +194,8 @@ phase.csv, phase_relearn.csv, noise.csv and figures (phase maps on axes in units
 layer, relearning cost against residual decodability).
 
 Design. The pretraining family A(L) trains on every retain image plus the first L images of a nested forget order (the
-last `--ph_n_attack` images of the forget pool are reserved for attacks and never trained on). S is the last n_S of
-S_full = the first L_full, so A(D minus S) = A(L_full - n_S) and A(D minus S_full) = A(0) are family members. Distances
+last `--ph_n_attack` images of the forget pool are reserved for attacks and never trained on). F is the last n_F of
+F_full = the first n_full, so A(D minus F) = A(n_full - n_F) and A(D minus F_full) = A(0) are family members. Distances
 are measured on held-out forget-class test images (logits for MSE, log-probabilities for CE), normalised by the distance
 between A(D) and A(0). `--ph_rs_mode function` scales the network's function by S: only the head in a BatchNorm ResNet,
 every weight by S^(1/L) in the homogeneous `vgg11_plain` (a ResNet is not homogeneous: its skips bypass the residual

@@ -53,7 +53,7 @@ def test_rescale_modes():
 
     for mode in ("all", "weights"):
         m = copy.deepcopy(base_model)
-        rescale_(m, mode, S=2.0)
+        rescale_(m, mode, c=2.0)
         assert not torch.allclose(_logits(m, x), base)
 
     with pytest.raises(ValueError):
@@ -65,7 +65,7 @@ def test_recalibrate_bn_restores_momentum():
     torch.manual_seed(0)
     model = TinyNet()
     bn = model.features[1]
-    rescale_(model, "weights", S=3.0)
+    rescale_(model, "weights", c=3.0)
     var_before = bn.running_var.clone()
     recalibrate_bn(model, torch.randn(64, 3, 32, 32), batch_size=16)
     assert not torch.allclose(bn.running_var, var_before)

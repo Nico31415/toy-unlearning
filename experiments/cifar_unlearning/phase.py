@@ -2,33 +2,36 @@
 
 Stages (called from run.py):
 
-    family         --exp E --seed S --fam_L L ...       A(L): every retain image plus the first L forget images of a
-                                                         nested order, same init and batches for every L. One sweep
-                                                         gives every reference: A(D) = A(L_full), A(D minus S) =
-                                                         A(L_full - n_S), A(D minus S_full) = A(0).
-    phase          --exp E --seed S --ph_Lfull L ...    stage 2 from A(L_full) for every n_S, method, target, arm and
-                                                         rescaling; distances to both references and layer read-outs
-    phase_relearn  --exp E --seed S --ph_Lfull L ...    relearning attacks from every saved U and from the references
+    family         --exp E --seed N --fam_npool n ...  A(n): every retain image plus the first n forget-pool images of a
+                                                     nested order, same init and batches for every n. One sweep gives
+                                                     every reference: A(D) = A(n_full), A(D minus F) = A(n_full - n_F),
+                                                     A(D minus F_full) = A(R) = A(0).
+    phase          --exp E --seed N --ph_nfull n ...   stage 2 from A(n_full) for every n_F, method, target, arm and
+                                                     rescaling c; distances to both references and layer read-outs
+    phase_relearn  --exp E --seed N --ph_nfull n ...   relearning attacks from every saved U and from the references
 
-Index conventions. usable = the forget pool minus its last n_attack images (the attack pool). S_full = usable[:L_full]
-and S = its LAST n_S images, so D minus S keeps usable[:L_full - n_S], exactly the family member A(L_full - n_S).
+Names: F_full = the forget pool (n_full = |F_full| images), F = the forget set given to the method (n_F = |F|),
+R = the retain set, A(n) = the network trained on R plus the first n pool images, c = the rescaling factor.
+
+Index conventions. usable = the forget pool minus its last n_attack images (the attack pool). F_full = usable[:n_full]
+and F = its LAST n_F images, so D minus F keeps usable[:n_full - n_F], exactly the family member A(n_full - n_F).
 
 Methods (the paper's Section 5):
-    F   forget term on S plus every retain image (a clean retain set)
-    FR  forget term on S plus all of D minus S with true labels (retain images and the unflagged forget images)
-    R   all of D minus S, no forget term
+    F   forget term on the forget set F plus every retain image (a clean retain set)
+    FR  forget term on F plus all of D minus F with true labels (retain images and the unflagged forget images)
+    R   all of D minus F, no forget term
 Forget targets (method F and FR):
     ybar    the class prior: 1/K on every output (mse) or the uniform distribution (ce)
     neg     the workshop paper's signed loss: retain rows (1 + rho) onehot, forget rows -rho onehot (mse only)
-    oracle  A(D minus S_full)'s outputs on S (logits for mse, its softmax for ce)
-    oracle_ut  A(D minus S)'s outputs on S: the untraining reference's own outputs (equal to oracle when n_S = L_full)
-    approx  A(D)'s outputs on S without the forget classes (forget logits 0 for mse; softmax over kept classes for ce)
+    oracle  A(D minus F_full)'s outputs on F (logits for mse, its softmax for ce)
+    oracle_ut  A(D minus F)'s outputs on F: the untraining reference's own outputs (equal to oracle when n_F = n_full)
+    approx  A(D)'s outputs on F without the forget classes (forget logits 0 for mse; softmax over kept classes for ce)
 Keep + forget (--ph_omegas): each forget image also keeps a term on its true label; omega = mu_f / (mu_r + mu_f) mixes
 the two targets, (1 - omega) onehot + omega target (stored as target "<name>@w<omega>"; omega = 1 is pure relabelling).
 Arms (removal geometry): full (every weight), readout (only `fc`), linear (the linearised network around the start).
 Each source of rows (retain, forget) gives one batch per step and the per-source mean losses are added with equal
 weight; under gradient flow to interpolation the end point does not depend on these weights, and equal weights keep a
-small S from being drowned by 40,000 retain images. With --ul_stop_rule loss (mse) a run stops when every source's loss
+small F from being drowned by 40,000 retain images. With --ul_stop_rule loss (mse) a run stops when every source's loss
 is below --ul_retain_loss_threshold; with "none" it runs --ul_max_steps steps.
 """
 from __future__ import annotations
@@ -77,17 +80,19 @@ def attack_pool(split: Split, n_attack: int) -> np.ndarray:
     return split.forget_pool_order[-n_attack:]
 
 
-def family_dir(ctx, exp: str, seed: int, L: int, read: bool = False) -> Path:
-    """Where the family member A(L) is written; with read=True, where stage 2 loads it from (--family_root, if given,
+def family_dir(ctx, exp: str, seed: int, n_pool: int, read: bool = False) -> Path:
+    """Where the family member A(n_pool) is written; with read=True, where stage 2 loads it from (--family_root, if given,
     so that a variant of stage 2 in its own output root can share one family)."""
     base = Path(ctx.args.family_root) if (read and getattr(ctx.args, "family_root", None)) else ctx.out
-    return base / "family" / f"exp={exp}" / f"seed={seed}" / f"L={L}"
+    path = base / "family" / f"exp={exp}" / f"seed={seed}" / f"npool={n_pool}"
+    old = path.with_name(f"L={n_pool}")  # family trained before the renaming (e.g. read through --family_root)
+    return old if read and not path.exists() and old.exists() else path
 
 
-def phase_dir(ctx, exp: str, seed: int, l_full: int, n_s: int, method: str, target: str, arm: str,
-              rs_mode: str, S: float) -> Path:
-    rs = "none" if S == 1.0 else f"{rs_mode}-S{fmt(S)}"
-    return (ctx.out / "phase" / f"exp={exp}" / f"seed={seed}" / f"L={l_full}" / f"nS={n_s}" / f"m={method}"
+def phase_dir(ctx, exp: str, seed: int, n_full: int, n_F: int, method: str, target: str, arm: str,
+              rs_mode: str, c: float) -> Path:
+    rs = "none" if c == 1.0 else f"{rs_mode}-c{fmt(c)}"
+    return (ctx.out / "phase" / f"exp={exp}" / f"seed={seed}" / f"nfull={n_full}" / f"nF={n_F}" / f"m={method}"
             / f"t={target}" / f"arm={arm}" / f"rescale={rs}")
 
 
@@ -127,14 +132,14 @@ def stage_family(ctx) -> None:
     exp, seed = ctx.args.exp, ctx.args.seed
     split = ctx.split(exp, seed)
     usable = usable_pool(split, ctx.cfg["ph"].n_attack)
-    for L in sorted(ctx.args.fam_L or []):
-        if not 0 <= L <= len(usable):
-            raise SystemExit(f"--fam_L {L} outside [0, {len(usable)}] (forget pool minus the attack pool)")
-        out = family_dir(ctx, exp, seed, L)
+    for n_pool in sorted(ctx.args.fam_npool or []):
+        if not 0 <= n_pool <= len(usable):
+            raise SystemExit(f"--fam_npool {n_pool} outside [0, {len(usable)}] (forget pool minus the attack pool)")
+        out = family_dir(ctx, exp, seed, n_pool)
         if R._done(out / "result.json", ctx, "family"):
             continue
-        R.log(f"=== family {exp} seed {seed} L={L}")
-        idx = np.concatenate([split.retain_order, usable[:L]])
+        R.log(f"=== family {exp} seed {seed} n_pool={n_pool}")
+        idx = np.concatenate([split.retain_order, usable[:n_pool]])
         x, y = ctx.train_subset(idx)
         model = ctx.new_model(R.derive_seed("family-init", exp, seed))
         train = R.train_from_scratch(model, x, y, ctx.cfg["pt"], seed=R.derive_seed("family-batches", exp, seed),
@@ -153,7 +158,7 @@ def stage_family(ctx) -> None:
             probe = fit_probe(feats.train[k], pd_.y_train)
             probes[f"probe_{k}"] = balanced_accuracy(probe.score(feats.eval[k]), pd_.y_eval)
             probes[f"pr_{k}"] = participation_ratio(feats.forget[k])
-        record = ctx.base_record(stage="family", exp=exp, seed=seed, L=L, n_retain=len(split.retain_order),
+        record = ctx.base_record(stage="family", exp=exp, seed=seed, n_pool=n_pool, n_retain=len(split.retain_order),
                                  train=train, metrics=metrics, probes=probes)
         if train["converged"]:
             R.write_json(out / "result.json", record)
@@ -174,37 +179,37 @@ class References:
         self.pd = probe_data(ctx, split)
         self.ev = ctx.eval_sets(split)
 
-    def path(self, L: int) -> Path:
-        return family_dir(self.ctx, self.exp, self.seed, L, read=True) / "model.pt"
+    def path(self, n_pool: int) -> Path:
+        return family_dir(self.ctx, self.exp, self.seed, n_pool, read=True) / "model.pt"
 
-    def model(self, L: int) -> nn.Module:
-        if L not in self._models:
-            p = self.path(L)
+    def model(self, n_pool: int) -> nn.Module:
+        if n_pool not in self._models:
+            p = self.path(n_pool)
             if not p.exists():
-                raise SystemExit(f"{p} missing: run the family stage with --fam_L {L} first")
-            self._models[L] = self.ctx.load_model(p)
-        return self._models[L]
+                raise SystemExit(f"{p} missing: run the family stage with --fam_npool {n_pool} first")
+            self._models[n_pool] = self.ctx.load_model(p)
+        return self._models[n_pool]
 
-    def logits(self, L: int) -> Dict[str, torch.Tensor]:
-        if ("logits", L) not in self._feats:
-            fwd = ModelForward(self.model(L))
-            self._feats[("logits", L)] = {"f": fwd(self.ev.x_test_forget)[0], "r": fwd(self.ev.x_test_retain)[0]}
-        return self._feats[("logits", L)]
+    def logits(self, n_pool: int) -> Dict[str, torch.Tensor]:
+        if ("logits", n_pool) not in self._feats:
+            fwd = ModelForward(self.model(n_pool))
+            self._feats[("logits", n_pool)] = {"f": fwd(self.ev.x_test_forget)[0], "r": fwd(self.ev.x_test_retain)[0]}
+        return self._feats[("logits", n_pool)]
 
-    def amps(self, l_full: int) -> Dict[str, Dict[str, float]]:
-        """amp_<layer> of A(L_full) and of A(0), both read by A(L_full)'s frozen probes: the two ends of the scale
+    def amps(self, n_full: int) -> Dict[str, Dict[str, float]]:
+        """amp_<layer> of A(n_full) and of A(0), both read by A(n_full)'s frozen probes: the two ends of the scale
         that rho_amp is measured on."""
-        key = ("amps", l_full)
+        key = ("amps", n_full)
         if key not in self._feats:
-            ad, a0 = self.features(l_full, True), self.features(0, False)
-            self._feats[key] = {name: {k: v for k, v in readout(ModelForward(self.model(L)), self.pd, ad, a0).items()
-                                       if k.startswith("amp_")} for name, L in (("ad", l_full), ("a0", 0))}
+            ad, a0 = self.features(n_full, True), self.features(0, False)
+            self._feats[key] = {name: {k: v for k, v in readout(ModelForward(self.model(n_pool)), self.pd, ad, a0).items()
+                                       if k.startswith("amp_")} for name, n_pool in (("ad", n_full), ("a0", 0))}
         return self._feats[key]
 
-    def features(self, L: int, with_probes: bool):
-        key = (L, with_probes)
+    def features(self, n_pool: int, with_probes: bool):
+        key = (n_pool, with_probes)
         if key not in self._feats:
-            self._feats[key] = reference_features(ModelForward(self.model(L)), self.pd, with_probes)
+            self._feats[key] = reference_features(ModelForward(self.model(n_pool)), self.pd, with_probes)
         return self._feats[key]
 
 
@@ -224,14 +229,14 @@ def onehot_targets(y: torch.Tensor, k: int, scale: float = 1.0) -> torch.Tensor:
 
 
 def forget_targets(kind: str, target: str, logits_oracle: Optional[torch.Tensor], logits_ad: Optional[torch.Tensor],
-                   y_s: torch.Tensor, k: int, forget_classes: Sequence[int], rho: float) -> torch.Tensor:
-    n = len(y_s)
+                   y_F: torch.Tensor, k: int, forget_classes: Sequence[int], rho: float) -> torch.Tensor:
+    n = len(y_F)
     if target == "ybar":
-        return torch.full((n, k), 1.0 / k, device=y_s.device)
+        return torch.full((n, k), 1.0 / k, device=y_F.device)
     if target == "neg":
         if kind != "mse":
             raise SystemExit("target neg is the MSE effective target; use the old unlearn_relearn stage for -CE")
-        return onehot_targets(y_s, k, -rho)
+        return onehot_targets(y_F, k, -rho)
     if target in ("oracle", "oracle_ut"):  # the caller passes the matching reference's logits
         return logits_oracle if kind == "mse" else F.softmax(logits_oracle, dim=1)
     if target == "approx":
@@ -348,14 +353,14 @@ def refit_forget_bias(logits_cal: torch.Tensor, y_cal: torch.Tensor, logits_test
         return apply(logits_test)
 
 
-def measure(ctx, fwd: Forward, refs: References, l_full: int, n_s: int, pair) -> Dict:
+def measure(ctx, fwd: Forward, refs: References, n_full: int, n_F: int, pair) -> Dict:
     """Distances to both references (outputs on held-out forget-class test images), accuracies, the bias refit and
     the layer read-outs."""
     loss = ctx.loss
     ev, pd_ = refs.ev, refs.pd
     lo_f, _ = fwd(ev.x_test_forget)
     lo_r, _ = fwd(ev.x_test_retain)
-    ref = {name: refs.logits(L) for name, L in (("ad", l_full), ("ut", l_full - n_s), ("ul", 0))}
+    ref = {name: refs.logits(n_pool) for name, n_pool in (("ad", n_full), ("ut", n_full - n_F), ("ul", 0))}
     zf = {k: _z(v["f"], loss) for k, v in ref.items()}
     zr = {k: _z(v["r"], loss) for k, v in ref.items()}
     uf, ur = _z(lo_f, loss), _z(lo_r, loss)
@@ -366,7 +371,7 @@ def measure(ctx, fwd: Forward, refs: References, l_full: int, n_s: int, pair) ->
         "d_ul2": _msd(uf, zf["ul"]) / norm_f,
         "d_ref2": _msd(zf["ut"], zf["ul"]) / norm_f,
         "d_ad2": _msd(uf, zf["ad"]) / norm_f,
-        # the do-nothing baseline: how far A(D) itself already is from A(D minus S) (its distance to A(0) is 1 by the
+        # the do-nothing baseline: how far A(D) itself already is from A(D minus F) (its distance to A(0) is 1 by the
         # normalisation). U untrains non-trivially only if d_ut2 is well below this.
         "d_noop_ut2": _msd(zf["ad"], zf["ut"]) / norm_f,
         "retain_d_ad2": _msd(ur, zr["ad"]) / max(zr["ad"].float().pow(2).sum(1).mean().item(), 1e-12),
@@ -381,11 +386,11 @@ def measure(ctx, fwd: Forward, refs: References, l_full: int, n_s: int, pair) ->
     lo_cal, _ = fwd(pd_.x_train)
     refit = refit_forget_bias(lo_cal, pd_.labels_train, lo_f, pair)
     out["A_f10_refit"] = accuracy(refit, ev.y_test_forget)
-    out.update(readout(fwd, pd_, refs.features(l_full, True), refs.features(0, False)))
+    out.update(readout(fwd, pd_, refs.features(n_full, True), refs.features(0, False)))
     # Magnitude of the forget representation along A(D)'s probe direction, on the A(0) -> A(D) scale: 1 = as in A(D),
     # 0 = as in A(0) (which never trained on the forget images). In the diagonal network this is the hidden energy
     # ||w_F||^2 that sets relearning speed; a scale-blind probe cannot see it.
-    amps = refs.amps(l_full)
+    amps = refs.amps(n_full)
     for k, v in amps["ad"].items():
         lo, hi = amps["a0"][k], v
         out[f"ref_{k}_ad"], out[f"ref_{k}_a0"] = hi, lo
@@ -410,25 +415,25 @@ def auc(members: torch.Tensor, others: torch.Tensor) -> float:
     return float((below + 0.5 * (at_or_below - below)).sum() / (len(m) * len(o)))
 
 
-def member_metrics(ctx, fwd: Forward, refs: References, l_full: int, n_s: int, x_s: torch.Tensor,
-                   y_s: torch.Tensor, pair) -> Dict:
-    """Untraining measured on S's own training images, split into its class part (labels in `pair`) and its iid
-    part (the other labels; mix experiments only). For U and for the references A(D) and A(D minus S):
-      acc_S_<part>      accuracy on those images (no augmentation)
-      gap_S_<part>      mean loss on them minus mean loss on held-out test images of the same classes
+def member_metrics(ctx, fwd: Forward, refs: References, n_full: int, n_F: int, x_F: torch.Tensor,
+                   y_F: torch.Tensor, pair) -> Dict:
+    """Untraining measured on F's own training images, split into its class part (labels in `pair`) and its iid
+    part (the other labels; mix experiments only). For U and for the references A(D) and A(D minus F):
+      acc_F_<part>      accuracy on those images (no augmentation)
+      gap_F_<part>      mean loss on them minus mean loss on held-out test images of the same classes
       mia_<part>        AUC of minus the loss as a membership score, those images against the held-out ones
-                        (A(D minus S) never trained on them: its AUC is the untrained level, about 0.5)
-      r_S_ut_<part>     ||U - A(D minus S)||^2 / ||A(D) - A(D minus S)||^2 on their outputs: 0 = untrained,
+                        (A(D minus F) never trained on them: its AUC is the untrained level, about 0.5)
+      r_F_ut_<part>     ||U - A(D minus F)||^2 / ||A(D) - A(D minus F)||^2 on their outputs: 0 = untrained,
                         1 = no change from A(D), above 1 = moved past the target."""
     loss, ev = ctx.loss, refs.ev
-    in_pair = torch.isin(y_s, torch.as_tensor(list(pair), device=y_s.device))
+    in_pair = torch.isin(y_F, torch.as_tensor(list(pair), device=y_F.device))
     held = {"cls": (ev.x_test_forget, ev.y_test_forget), "iid": (ev.x_test_retain, ev.y_test_retain)}
-    models = {"U": fwd, "ad": ModelForward(refs.model(l_full)), "ut": ModelForward(refs.model(l_full - n_s))}
+    models = {"U": fwd, "ad": ModelForward(refs.model(n_full)), "ut": ModelForward(refs.model(n_full - n_F))}
     out = {}
     for part, sel in (("cls", in_pair), ("iid", ~in_pair)):
         if not sel.any():
             continue
-        xs, ys = x_s[sel], y_s[sel]
+        xs, ys = x_F[sel], y_F[sel]
         xh, yh = held[part]
         z = {}
         for name, f in models.items():
@@ -436,12 +441,12 @@ def member_metrics(ctx, fwd: Forward, refs: References, l_full: int, n_s: int, x
             lh, _ = f(xh)
             ls, lhl = per_sample_loss(lo, ys, loss), per_sample_loss(lh, yh, loss)
             pre = "" if name == "U" else f"ref_{name}_"
-            out[f"{pre}acc_S_{part}"] = accuracy(lo, ys)
-            out[f"{pre}gap_S_{part}"] = ls.mean().item() - lhl.mean().item()
+            out[f"{pre}acc_F_{part}"] = accuracy(lo, ys)
+            out[f"{pre}gap_F_{part}"] = ls.mean().item() - lhl.mean().item()
             out[f"{pre}mia_{part}"] = auc(-ls, -lhl)
             z[name] = _z(lo, loss)
-        out[f"r_S_ut_{part}"] = _msd(z["U"], z["ut"]) / max(_msd(z["ad"], z["ut"]), 1e-12)
-        out[f"n_S_{part}"] = int(sel.sum().item())
+        out[f"r_F_ut_{part}"] = _msd(z["U"], z["ut"]) / max(_msd(z["ad"], z["ut"]), 1e-12)
+        out[f"n_F_{part}"] = int(sel.sum().item())
     return out
 
 
@@ -452,34 +457,34 @@ def log_steps(n_points: int, max_steps: int) -> List[int]:
     return sorted({int(round(v)) for v in np.geomspace(1, max_steps, n_points)})
 
 
-def light_metrics(ctx, fwd: Forward, refs: References, l_full: int, n_s: int, x_s: torch.Tensor, y_s: torch.Tensor,
+def light_metrics(ctx, fwd: Forward, refs: References, n_full: int, n_F: int, x_F: torch.Tensor, y_F: torch.Tensor,
                   pair, cache: Dict) -> Dict:
     """The read-outs of one point of the stage-2 curve (--ph_curve_points): no probes, three forward passes.
       A_f10, A_r, A_r_kept        accuracy on held-out forget-class and kept-class test images
       loss_f_test, loss_r_test    mean true-label loss on those images (the generalisation errors)
-      d_ut2, d_ul2, d_ad2         as in `measure`: squared output distance to A(D minus S), A(0) and A(D) on the
+      d_ut2, d_ul2, d_ad2         as in `measure`: squared output distance to A(D minus F), A(0) and A(D) on the
                                   forget-class test images, normalised by ||A(D) - A(0)||^2
-      per part of S (cls, iid):   acc_S, loss_S, gap_S (loss on S minus loss on held-out images of the same kind;
-                                  an untrained model has gap 0), mia (membership AUC, 0.5 = untrained), r_S_ut
-                                  (0 = A(D minus S)'s outputs on S, 1 = A(D)'s), as in `member_metrics`.
+      per part of F (cls, iid):   acc_F, loss_F, gap_F (loss on F minus loss on held-out images of the same kind;
+                                  an untrained model has gap 0), mia (membership AUC, 0.5 = untrained), r_F_ut
+                                  (0 = A(D minus F)'s outputs on F, 1 = A(D)'s), as in `member_metrics`.
     `cache` holds what does not change during the run (the references' outputs)."""
     loss, ev = ctx.loss, refs.ev
     if not cache:
-        ref = {name: refs.logits(L) for name, L in (("ad", l_full), ("ut", l_full - n_s), ("ul", 0))}
+        ref = {name: refs.logits(n_pool) for name, n_pool in (("ad", n_full), ("ut", n_full - n_F), ("ul", 0))}
         cache["zf"] = {k: _z(v["f"], loss) for k, v in ref.items()}
         cache["norm_f"] = _msd(cache["zf"]["ad"], cache["zf"]["ul"])
-        in_pair = torch.isin(y_s, torch.as_tensor(list(pair), device=y_s.device))
+        in_pair = torch.isin(y_F, torch.as_tensor(list(pair), device=y_F.device))
         cache["parts"] = {part: sel for part, sel in (("cls", in_pair), ("iid", ~in_pair)) if sel.any()}
-        cache["zs"] = {name: _z(ModelForward(refs.model(L))(x_s)[0], loss)
-                       for name, L in (("ad", l_full), ("ut", l_full - n_s))}
+        cache["zs"] = {name: _z(ModelForward(refs.model(n_pool))(x_F)[0], loss)
+                       for name, n_pool in (("ad", n_full), ("ut", n_full - n_F))}
     zf, norm_f = cache["zf"], max(cache["norm_f"], 1e-12)
     lo_f, _ = fwd(ev.x_test_forget)
     lo_r, _ = fwd(ev.x_test_retain)
-    lo_s, _ = fwd(x_s)
-    uf, us = _z(lo_f, loss), _z(lo_s, loss)
+    lo_F, _ = fwd(x_F)
+    uf, us = _z(lo_f, loss), _z(lo_F, loss)
     l_f = per_sample_loss(lo_f, ev.y_test_forget, loss)
     l_r = per_sample_loss(lo_r, ev.y_test_retain, loss)
-    l_s = per_sample_loss(lo_s, y_s, loss)
+    l_F = per_sample_loss(lo_F, y_F, loss)
     out = {"A_f10": accuracy(lo_f, ev.y_test_forget), "A_r": accuracy(lo_r, ev.y_test_retain),
            "A_r_kept": kept_class_accuracy(lo_r, ev.y_test_retain, pair),
            "loss_f_test": l_f.mean().item(), "loss_r_test": l_r.mean().item(),
@@ -487,11 +492,11 @@ def light_metrics(ctx, fwd: Forward, refs: References, l_full: int, n_s: int, x_
            "d_ad2": _msd(uf, zf["ad"]) / norm_f}
     held = {"cls": l_f, "iid": l_r}
     for part, sel in cache["parts"].items():
-        out[f"acc_S_{part}"] = accuracy(lo_s[sel], y_s[sel])
-        out[f"loss_S_{part}"] = l_s[sel].mean().item()
-        out[f"gap_S_{part}"] = out[f"loss_S_{part}"] - held[part].mean().item()
-        out[f"mia_{part}"] = auc(-l_s[sel], -held[part])
-        out[f"r_S_ut_{part}"] = (_msd(us[sel], cache["zs"]["ut"][sel])
+        out[f"acc_F_{part}"] = accuracy(lo_F[sel], y_F[sel])
+        out[f"loss_F_{part}"] = l_F[sel].mean().item()
+        out[f"gap_F_{part}"] = out[f"loss_F_{part}"] - held[part].mean().item()
+        out[f"mia_{part}"] = auc(-l_F[sel], -held[part])
+        out[f"r_F_ut_{part}"] = (_msd(us[sel], cache["zs"]["ut"][sel])
                                  / max(_msd(cache["zs"]["ad"][sel], cache["zs"]["ut"][sel]), 1e-12))
     return out
 
@@ -504,20 +509,20 @@ def stage_phase(ctx) -> None:
     exp, seed, ul, ph = ctx.args.exp, ctx.args.seed, ctx.cfg["ul"], ctx.cfg["ph"]
     split = ctx.split(exp, seed)
     usable = usable_pool(split, ph.n_attack)
-    l_full = ctx.args.ph_Lfull
-    if l_full is None or not 0 < l_full <= len(usable):
-        raise SystemExit(f"--ph_Lfull must be in [1, {len(usable)}]")
+    n_full = ctx.args.ph_nfull
+    if n_full is None or not 0 < n_full <= len(usable):
+        raise SystemExit(f"--ph_nfull must be in [1, {len(usable)}]")
     refs = References(ctx, exp, seed, split)
     pair = split.pair
     k = ctx.dataset.num_classes
     rho = ul.mu_f / (ul.mu_r - ul.mu_f) if ul.mu_r > ul.mu_f else 0.0
     x_ret, y_ret = ctx.train_subset(split.retain_order)
 
-    for n_s in sorted(ctx.args.ph_nS):
-        if not 0 < n_s <= l_full:
-            raise SystemExit(f"--ph_nS {n_s} must be in [1, {l_full}]")
-        s_idx, left_idx = usable[l_full - n_s:l_full], usable[:l_full - n_s]
-        x_s, y_s = ctx.train_subset(s_idx)
+    for n_F in sorted(ctx.args.ph_nF):
+        if not 0 < n_F <= n_full:
+            raise SystemExit(f"--ph_nF {n_F} must be in [1, {n_full}]")
+        f_idx, left_idx = usable[n_full - n_F:n_full], usable[:n_full - n_F]
+        x_F, y_F = ctx.train_subset(f_idx)
         x_left, y_left = ctx.train_subset(left_idx)
         for method in ctx.args.ph_methods:
             targets = ["-"] if method == "R" else ctx.args.ph_targets
@@ -527,26 +532,26 @@ def stage_phase(ctx) -> None:
                     raise SystemExit(f"--ph_omegas {omega} must be in [0, 1]")
                 tname = target if omega == 1.0 else f"{target}@w{fmt(omega)}"
                 for arm in ctx.args.ph_arms:
-                    for S in ctx.args.ph_S:
-                        out = phase_dir(ctx, exp, seed, l_full, n_s, method, tname, arm, ctx.args.ph_rs_mode, S)
+                    for c in ctx.args.ph_c:
+                        out = phase_dir(ctx, exp, seed, n_full, n_F, method, tname, arm, ctx.args.ph_rs_mode, c)
                         if R._done(out / "result.json", ctx, "phase"):
                             continue
-                        R.log(f"=== phase {exp} seed {seed} L={l_full} nS={n_s} {method} {tname} {arm} S={fmt(S)}")
-                        run_one(ctx, refs, out, exp, seed, l_full, n_s, method, target, arm, S, rho, k, pair,
-                                x_ret, y_ret, x_s, y_s, x_left, y_left, omega=omega,
+                        R.log(f"=== phase {exp} seed {seed} nfull={n_full} nF={n_F} {method} {tname} {arm} c={fmt(c)}")
+                        run_one(ctx, refs, out, exp, seed, n_full, n_F, method, target, arm, c, rho, k, pair,
+                                x_ret, y_ret, x_F, y_F, x_left, y_left, omega=omega,
                                 pool_is_concept=split.kind != "rand")
 
 
-def run_one(ctx, refs: References, out: Path, exp, seed, l_full, n_s, method, target, arm, S, rho, k, pair,
-            x_ret, y_ret, x_s, y_s, x_left, y_left, omega: float = 1.0, pool_is_concept: bool = True) -> None:
+def run_one(ctx, refs: References, out: Path, exp, seed, n_full, n_F, method, target, arm, c, rho, k, pair,
+            x_ret, y_ret, x_F, y_F, x_left, y_left, omega: float = 1.0, pool_is_concept: bool = True) -> None:
     from experiments.cifar_unlearning import run as R
 
     ul, ph = ctx.cfg["ul"], ctx.cfg["ph"]
-    model = ctx.load_model(refs.path(l_full))
-    if S != 1.0:
+    model = ctx.load_model(refs.path(n_full))
+    if c != 1.0:
         # "all" and "weights" scale the conv weights, so the BatchNorm running statistics are scaled with them: the
         # rescaled network is then exact in eval mode from step 0 (in train mode BatchNorm uses batch statistics anyway)
-        rescale_(model, ctx.args.ph_rs_mode, S=S, scale_bn_stats=ctx.args.ph_rs_mode in ("all", "weights"))
+        rescale_(model, ctx.args.ph_rs_mode, c=c, scale_bn_stats=ctx.args.ph_rs_mode in ("all", "weights"))
     neg = target == "neg"
     keep_scale = (1.0 + rho) if neg else 1.0
     retain_rows = [(x_ret, onehot_targets(y_ret, k, keep_scale))]
@@ -563,17 +568,17 @@ def run_one(ctx, refs: References, out: Path, exp, seed, l_full, n_s, method, ta
         retain_rows = [(torch.cat([x_ret, x_left]), onehot_targets(torch.cat([y_ret, y_left]), k, keep_scale))]
     sources = list(retain_rows)
     if method in ("F", "FR"):
-        oracle = (R.predict_logits(refs.model(0), x_s) if target == "oracle"
-                  else R.predict_logits(refs.model(l_full - n_s), x_s) if target == "oracle_ut" else None)
-        ad = R.predict_logits(refs.model(l_full), x_s) if target == "approx" else None
-        t_s = forget_targets(ctx.loss, target, oracle, ad, y_s, k, pair, rho)
+        oracle = (R.predict_logits(refs.model(0), x_F) if target == "oracle"
+                  else R.predict_logits(refs.model(n_full - n_F), x_F) if target == "oracle_ut" else None)
+        ad = R.predict_logits(refs.model(n_full), x_F) if target == "approx" else None
+        t_F = forget_targets(ctx.loss, target, oracle, ad, y_F, k, pair, rho)
         if omega < 1.0:
             # keep + forget: the forget image also keeps a term on its true label. Both losses are linear in the target
             # (mse after expanding, ce exactly), so the pair is one loss against the omega-mixture of the two targets.
-            t_s = (1.0 - omega) * onehot_targets(y_s, k, keep_scale) + omega * t_s
-        sources.append((x_s, t_s))
+            t_F = (1.0 - omega) * onehot_targets(y_F, k, keep_scale) + omega * t_F
+        sources.append((x_F, t_F))
 
-    seed2 = R.derive_seed("phase", exp, seed, l_full, n_s, method, target, arm, S)
+    seed2 = R.derive_seed("phase", exp, seed, n_full, n_F, method, target, arm, c)
     if arm == "linear":
         theta0 = {n: p.detach().clone() for n, p in model.named_parameters()}
         delta = {n: torch.zeros_like(p, requires_grad=True) for n, p in theta0.items()}
@@ -600,19 +605,19 @@ def run_one(ctx, refs: References, out: Path, exp, seed, l_full, n_s, method, ta
         set_mode = lambda: set_train_mode(model, freeze)  # noqa: E731
         fwd_now = lambda: ModelForward(model)  # noqa: E731
 
-    track = (lambda: measure(ctx, fwd_now(), refs, l_full, n_s, pair)) if ph.track_every else None
+    track = (lambda: measure(ctx, fwd_now(), refs, n_full, n_F, pair)) if ph.track_every else None
     if arm == "linear" and ph.linear_lr_scale != 1.0:
-        # the linearised network has no ReLU saturation to damp large steps: R at S = 1 blew up at ul_lr 1e-3
+        # the linearised network has no ReLU saturation to damp large steps: R at c = 1 blew up at ul_lr 1e-3
         ul = dataclasses.replace(ul, lr=ul.lr * ph.linear_lr_scale)
     curve, cache = None, {}
     if ph.curve_points > 0:
-        curve = lambda: light_metrics(ctx, fwd_now(), refs, l_full, n_s, x_s, y_s, pair, cache)  # noqa: E731
+        curve = lambda: light_metrics(ctx, fwd_now(), refs, n_full, n_F, x_F, y_F, pair, cache)  # noqa: E731
     fit = fit_sources(logits_of, params, sources, ul, loss_kind=ctx.loss, seed=seed2, eval_logits=eval_logits,
                       set_mode=set_mode, log=R.log, loss_eval_max=ph.loss_eval_max, track=track,
                       track_every=ph.track_every, curve=curve, curve_steps=log_steps(ph.curve_points, ul.max_steps))
-    metrics = measure(ctx, fwd_now(), refs, l_full, n_s, pair)
+    metrics = measure(ctx, fwd_now(), refs, n_full, n_F, pair)
     try:
-        metrics.update(member_metrics(ctx, fwd_now(), refs, l_full, n_s, x_s, y_s, pair))
+        metrics.update(member_metrics(ctx, fwd_now(), refs, n_full, n_F, x_F, y_F, pair))
     except Exception as e:  # a membership metric must never cost the run
         metrics["member_metrics_error"] = repr(e)[:200]
     out.mkdir(parents=True, exist_ok=True)
@@ -620,10 +625,10 @@ def run_one(ctx, refs: References, out: Path, exp, seed, l_full, n_s, method, ta
         torch.save({n: d.detach().half().cpu() for n, d in delta.items()}, out / "delta_fp16.pt")
     else:
         torch.save(state_dict_fp16(model), out / "model_fp16.pt")
-    record = ctx.base_record(stage="phase", exp=exp, seed=seed, pair=pair, L_full=l_full, n_S=n_s,
-                             L_left=l_full - n_s, method=method, target=target, omega=omega, arm=arm,
-                             rescale={"mode": ctx.args.ph_rs_mode, "S": S}, n_retain_rows=len(sources[0][0]),
-                             n_forget_rows=len(x_s) if method != "R" else 0, fit=fit, metrics=metrics)
+    record = ctx.base_record(stage="phase", exp=exp, seed=seed, pair=pair, n_full=n_full, n_F=n_F,
+                             n_left=n_full - n_F, method=method, target=target, omega=omega, arm=arm,
+                             rescale={"mode": ctx.args.ph_rs_mode, "c": c}, n_retain_rows=len(sources[0][0]),
+                             n_forget_rows=len(x_F) if method != "R" else 0, fit=fit, metrics=metrics)
     R.write_json(out / "result.json", record)
     R.log(f"wrote {out / 'result.json'}: d_ut2 {metrics['d_ut2']:.3f} d_ul2 {metrics['d_ul2']:.3f} "
           f"A_f10 {metrics['A_f10']:.3f}")
@@ -632,8 +637,8 @@ def run_one(ctx, refs: References, out: Path, exp, seed, l_full, n_s, method, ta
 # --------------------------------------------------------------------------- stage: relearning attacks
 
 def stage_phase_relearn(ctx) -> None:
-    """Relearn every saved U of (exp, seed, L_full) (full and readout arms; the linearised fine-tune has no weights
-    to attack) and the references A(L_full - n_S), A(0) and a fresh network, on the first n_RL images of the attack
+    """Relearn every saved U of (exp, seed, n_full) (full and readout arms; the linearised fine-tune has no weights
+    to attack) and the references A(n_full - n_F), A(0) and a fresh network, on the first n_RL images of the attack
     pool (forget images only, true labels), for every n_RL in --ph_nRL.
     With --ph_attack_retain true every attack step also takes a batch of retain images (true labels), for a fixed
     budget of --rl_max_steps steps; the curve records forget and retain accuracy together."""
@@ -644,10 +649,11 @@ def stage_phase_relearn(ctx) -> None:
     attack = attack_pool(split, ph.n_attack)
     ev = ctx.eval_sets(split)
     pair = split.pair if split.pair is not None and len(split.pair) == 2 else None
-    l_full = ctx.args.ph_Lfull
-    base = ctx.out / "phase" / f"exp={exp}" / f"seed={seed}" / f"L={l_full}"
-    sources = sorted(p.parent for p in base.glob("nS=*/m=*/t=*/arm=*/rescale=*/model_fp16.pt"))
-    lefts = sorted({R.read_json(p / "result.json")["L_left"] for p in sources} | {0})
+    n_full = ctx.args.ph_nfull
+    base = ctx.out / "phase" / f"exp={exp}" / f"seed={seed}" / f"nfull={n_full}"
+    sources = sorted(p.parent for p in base.glob("nF=*/m=*/t=*/arm=*/rescale=*/model_fp16.pt"))
+    saved = [R.read_json(p / "result.json") for p in sources]
+    lefts = sorted({r.get("n_left", r.get("L_left")) for r in saved} | {0})  # L_left: results from before the renaming
     mixed = ph.attack_retain
     sub = "relearn_mix" if mixed else "relearn"
     if mixed:
@@ -695,10 +701,10 @@ def stage_phase_relearn(ctx) -> None:
         for src in sources:
             model = load_state(ctx.new_model(0), torch.load(src / "model_fp16.pt", map_location=ctx.device))
             attack_one(model, src / sub / f"n={n}", ctx.cfg["rl"].freeze_bn, n, str(src.relative_to(ctx.out)))
-        for L in lefts:
-            model = ctx.load_model(family_dir(ctx, exp, seed, L, read=True) / "model.pt")
-            attack_one(model, family_dir(ctx, exp, seed, L) / sub / f"n={n}", ctx.cfg["rl"].freeze_bn, n,
-                       f"family-L={L}")
+        for n_pool in lefts:
+            model = ctx.load_model(family_dir(ctx, exp, seed, n_pool, read=True) / "model.pt")
+            attack_one(model, family_dir(ctx, exp, seed, n_pool) / sub / f"n={n}", ctx.cfg["rl"].freeze_bn, n,
+                       f"family-npool={n_pool}")
         scratch = ctx.new_model(R.derive_seed("phase-scratch-init", exp, seed))
         attack_one(scratch, ctx.out / "family" / f"exp={exp}" / f"seed={seed}" / "scratch" / sub / f"n={n}",
                    False, n, "scratch")
