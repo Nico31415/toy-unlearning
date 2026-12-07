@@ -19,7 +19,8 @@ round_file=experiments/cifar_unlearning/rounds/$name.sh
 
 L=experiments/cifar_unlearning/launch.sh
 
-# ---- preflight: nothing is submitted unless every check passes (PREFLIGHT=0 skips it, SKIP_TESTS=1 skips the tests)
+# ---- preflight: nothing is submitted unless every check passes (PREFLIGHT=0 skips it, SKIP_TESTS=1 skips the tests,
+#      PREFLIGHT_TRAIN=0 skips the short training check, which is slow in a shell without a GPU)
 if [[ "${PREFLIGHT:-1}" == "1" ]]; then
   echo "== preflight (python $PY)"
   "$PY" experiments/cifar_unlearning/preflight.py imports
@@ -45,7 +46,7 @@ if [[ "${PREFLIGHT:-1}" == "1" ]]; then
       echo "preflight: $stage submitted with --array=$arr but launch.py builds $n tasks" >&2; exit 1
     fi
     key="$stage $*"
-    if [[ $stage =~ ^(family|pretrain|retrain)$ && -z "${TRAINED[$key]:-}" ]]; then
+    if [[ "${PREFLIGHT_TRAIN:-1}" == "1" && $stage =~ ^(family|pretrain|retrain)$ && -z "${TRAINED[$key]:-}" ]]; then
       TRAINED[$key]=1
       "$PY" experiments/cifar_unlearning/preflight.py train "$stage" "$@"
     fi

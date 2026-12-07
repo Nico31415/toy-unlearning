@@ -168,6 +168,13 @@ augmentation, BatchNorm unfrozen in stages 2 and 3). Run them in this order:
     bash experiments/cifar_unlearning/round.sh ph_e10     # keep + forget loss, omega sweep (E10); needs ph_e0
     bash experiments/cifar_unlearning/round.sh uu_quick   # unlearning a class vs untraining 10%: quick check (~2 GPU-h)
     bash experiments/cifar_unlearning/round.sh uu         # the full round; predictions in rounds/uu_predictions.md
+    bash experiments/cifar_unlearning/round.sh uu2        # class vs 3000 random images on the SAME data D, every parameter
+                                                          # rescaled; predictions in rounds/uu2_predictions.md
+
+`rand-C` (setting 2 of uu2): the training data are exactly those of `mix-C-1` for the same seed (every other-class image
+plus the class-C images left after P_f and the attack pool); the forget pool is `--n_forget` images of that data in
+stratified order, from every class. Method F keeps every pool image left in D, class C included. Target `oracle_ut`
+uses A(D minus S)'s own outputs on S for every n_S (`oracle` uses A(D minus S_full)'s).
 
 `--ph_curve_points N` records light read-outs (test errors, the error on S's own images, membership AUC, distances to
 both references; no probes) at about N log-spaced stage-2 steps, into `phase_curve.csv`: the dynamics of stage 2, from

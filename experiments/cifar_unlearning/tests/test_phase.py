@@ -325,3 +325,34 @@ def test_relearn_with_retain_data(tmp_path):
     assert len(mix) == 4 * 2 and (mix.steps == 20).all() and (mix.status == "budget").all()
     assert mix["A_f10_at10"].notna().all() and mix["A_r_at10"].notna().all() and mix["A_r_after"].notna().all()
     assert not (tmp_path / "csv" / "phase_relearn.csv").exists() or len(pd.read_csv(tmp_path / "csv" / "phase_relearn.csv")) == 0
+
+
+def test_rand_split_same_data_as_mix():
+    """rand-C pretrains on exactly mix-C-1's images; only the forget pool differs (random, every class)."""
+    assert parse_experiment("rand-3") == ("rand", (3,))
+    ds = make_synthetic(60, 10)
+    y = ds.y_train.numpy()
+    for seed in (0, 1):
+        mix = make_split(ds, "mix-3-1", seed, n_forget=100, n_probe=10, n_attack=8)
+        rnd = make_split(ds, "rand-3", seed, n_forget=40, n_probe=10, n_attack=8)
+        d_mix = set(mix.retain_order) | set(mix.forget_pool_order[:-8])
+        d_rnd = set(rnd.retain_order) | set(rnd.forget_pool_order[:-8])
+        assert d_mix == d_rnd  # the same pretraining data D
+        assert np.array_equal(mix.probe, rnd.probe) and np.array_equal(mix.forget_pool_order[-8:], rnd.forget_pool_order[-8:])
+        pool = rnd.forget_pool_order[:-8]
+        assert len(pool) == 40 and len(set(y[pool])) == 10  # from every class, class 3 included
+        assert not set(pool) & set(rnd.retain_order)
+
+
+def test_rand_phase_keeps_left_pool_images(tmp_path):
+    """Method F on rand-C keeps every pool image left in D in its retain rows, class C included."""
+    out = tmp_path / "out"
+    common = SYN + ["--out_root", str(out), "--n_forget", "20", "--n_probe", "20", "--ph_n_attack", "10"]
+    run.main(["family", "--exp", "rand-1", "--seed", "0", "--fam_L", "0", "10", "20"] + common)
+    run.main(["phase", "--exp", "rand-1", "--seed", "0", "--ph_Lfull", "20", "--ph_nS", "10",
+              "--ph_methods", "F", "R", "--ph_targets", "ybar", "oracle_ut", "--ph_arms", "full", "--ph_rs_mode", "all",
+              "--ph_S", "0.5"] + common)
+    assert next((out / "phase").glob("exp=rand-1/**/t=oracle_ut/**/result.json"), None) is not None
+    res = json.loads(next((out / "phase").glob("exp=rand-1/**/m=F/t=ybar/**/result.json")).read_text())
+    split = np.load(next((out / "splits" / "exp=rand-1").glob("*.npz")))
+    assert res["n_retain_rows"] == len(split["retain_order"]) + 10

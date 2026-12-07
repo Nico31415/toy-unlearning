@@ -160,6 +160,8 @@ def mix_alpha(name: str) -> float:
 def parse_experiment(name: str) -> Tuple[str, Optional[Tuple[int, int]]]:
     if name == "random":
         return "random", None
+    if name.startswith("rand-"):  # rand-C: mix-C-1's training data, forget pool drawn at random from all of it
+        return "rand", (int(name[len("rand-"):]),)
     if name.startswith("mix-"):  # mix-C-ALPHA: a forget pool mixing class C (absent elsewhere) and iid images
         parts = name.split("-")
         if len(parts) != 3 or not 0.0 <= float(parts[2]) <= 1.0:
@@ -172,7 +174,7 @@ def parse_experiment(name: str) -> Tuple[str, Optional[Tuple[int, int]]]:
         if a == b:
             raise ValueError(f"a pair needs two different classes, got {name!r}")
         return "class", (min(a, b), max(a, b))
-    raise ValueError(f"unknown experiment {name!r}; expected 'random', 'pair-A-B', 'class-K' or 'mix-C-ALPHA'")
+    raise ValueError(f"unknown experiment {name!r}; expected 'random', 'pair-A-B', 'class-K', 'mix-C-ALPHA' or 'rand-C'")
 
 
 def interleave(a: np.ndarray, b: np.ndarray, alpha: float) -> np.ndarray:
@@ -214,6 +216,33 @@ def _mix_split(ds: Dataset, experiment: str, c: int, rng: np.random.Generator, n
                  test_retain=all_test[y_test != c], test_forget=all_test[y_test == c])
 
 
+def _rand_split(ds: Dataset, c: int, rng: np.random.Generator, n_pool: int, n_probe: int, n_attack: int) -> Split:
+    """rand-C. The training data D are exactly those of mix-C-1 for the same seed: every image of the other classes
+    plus the class-C images left after the probe set P_f and the attack pool (the same rng draws as _mix_split, in
+    the same order). The forget pool is n_pool images of D in nested stratified order, so from every class, class C
+    included; the retain set is the rest of D. The attack pool and P_f are class C, as in mix-C-1. So mix-C-1 and
+    rand-C pretrain A(D) on the same images and differ only in which of them are the forget pool."""
+    y_train, y_test = ds.y_train.numpy(), ds.y_test.numpy()
+    all_train, all_test = np.arange(len(y_train)), np.arange(len(y_test))
+    if not 0 <= c < ds.num_classes:
+        raise ValueError(f"class {c} out of range for {ds.num_classes} classes")
+    cls = all_train[y_train == c]
+    others = all_train[y_train != c]
+    if not 0 < n_probe < len(cls) - n_attack:
+        raise ValueError(f"n_probe={n_probe} and n_attack={n_attack} leave no class-{c} images for D")
+    order_c = rng.permutation(cls)  # the same first draw as _mix_split: identical P_f, attack pool and D
+    probe, attack, usable_c = np.sort(order_c[:n_probe]), order_c[n_probe:n_probe + n_attack], order_c[n_probe + n_attack:]
+    data = np.concatenate([others, usable_c])
+    if not 0 < n_pool < len(data):
+        raise ValueError(f"n_forget={n_pool} must be between 1 and |D|-1={len(data) - 1}")
+    pool = stratified_order(data, y_train, rng)[:n_pool]
+    retain = np.setdiff1d(data, pool)
+    return Split(kind="rand", pair=(c,), forget_all=np.sort(np.concatenate([cls, pool])), probe=probe,
+                 forget_pool_order=np.concatenate([pool, attack]).astype(np.int64),
+                 retain_order=stratified_order(retain, y_train, rng),
+                 test_retain=all_test[y_test != c], test_forget=all_test[y_test == c])
+
+
 def make_split(ds: Dataset, experiment: str, seed: int, n_forget: int = 10000,
                n_probe: int = 2000, n_attack: int = 1000) -> Split:
     """Build the split for one experiment and seed.
@@ -226,8 +255,11 @@ def make_split(ds: Dataset, experiment: str, seed: int, n_forget: int = 10000,
     y_test = ds.y_test.numpy()
     all_train = np.arange(len(y_train))
     all_test = np.arange(len(y_test))
-    rng = np.random.default_rng([seed, {"class": 0, "random": 1, "mix": 2}[kind]])
+    # rand uses mix's stream so that rand-C and mix-C-1 draw the same class-C split (same D)
+    rng = np.random.default_rng([seed, {"class": 0, "random": 1, "mix": 2, "rand": 2}[kind]])
 
+    if kind == "rand":
+        return _rand_split(ds, pair[0], rng, n_pool=n_forget, n_probe=n_probe, n_attack=n_attack)
     if kind == "mix":
         return _mix_split(ds, experiment, pair[0], rng, n_iid=n_forget, n_probe=n_probe, n_attack=n_attack)
 

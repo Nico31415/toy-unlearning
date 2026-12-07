@@ -21,6 +21,7 @@ Forget targets (method F and FR):
     ybar    the class prior: 1/K on every output (mse) or the uniform distribution (ce)
     neg     the workshop paper's signed loss: retain rows (1 + rho) onehot, forget rows -rho onehot (mse only)
     oracle  A(D minus S_full)'s outputs on S (logits for mse, its softmax for ce)
+    oracle_ut  A(D minus S)'s outputs on S: the untraining reference's own outputs (equal to oracle when n_S = L_full)
     approx  A(D)'s outputs on S without the forget classes (forget logits 0 for mse; softmax over kept classes for ce)
 Keep + forget (--ph_omegas): each forget image also keeps a term on its true label; omega = mu_f / (mu_r + mu_f) mixes
 the two targets, (1 - omega) onehot + omega target (stored as target "<name>@w<omega>"; omega = 1 is pure relabelling).
@@ -55,7 +56,7 @@ from experiments.cifar_unlearning import train as train_module
 from experiments.cifar_unlearning.train import _index_stream, augment_batch
 
 METHODS = ("F", "FR", "R")
-TARGETS = ("ybar", "neg", "oracle", "approx")
+TARGETS = ("ybar", "neg", "oracle", "oracle_ut", "approx")
 ARMS = ("full", "readout", "linear")
 
 
@@ -100,8 +101,8 @@ def probe_data(ctx, split: Split) -> ProbeData:
         index = torch.as_tensor(np.asarray(idx), dtype=torch.int64)
         return normalize(ds.x_test[index], ctx.device), ds.y_test[index].to(ctx.device)
 
-    if split.kind not in ("class", "mix"):
-        raise SystemExit("phase experiments need a class or mix split (pair-A-B, class-K or mix-C-ALPHA)")
+    if split.kind not in ("class", "mix", "rand"):
+        raise SystemExit("phase experiments need a class, mix or rand split (pair-A-B, class-K, mix-C-ALPHA, rand-C)")
     probe = stratified_order(split.probe, ds.y_train.numpy(), np.random.default_rng(0))
     n_pf = min(ph.probe_train_forget, len(probe))
     x_pf, l_pf = ctx.train_subset(probe[:n_pf])
@@ -231,7 +232,7 @@ def forget_targets(kind: str, target: str, logits_oracle: Optional[torch.Tensor]
         if kind != "mse":
             raise SystemExit("target neg is the MSE effective target; use the old unlearn_relearn stage for -CE")
         return onehot_targets(y_s, k, -rho)
-    if target == "oracle":
+    if target in ("oracle", "oracle_ut"):  # the caller passes the matching reference's logits
         return logits_oracle if kind == "mse" else F.softmax(logits_oracle, dim=1)
     if target == "approx":
         fc = list(forget_classes)
@@ -532,11 +533,12 @@ def stage_phase(ctx) -> None:
                             continue
                         R.log(f"=== phase {exp} seed {seed} L={l_full} nS={n_s} {method} {tname} {arm} S={fmt(S)}")
                         run_one(ctx, refs, out, exp, seed, l_full, n_s, method, target, arm, S, rho, k, pair,
-                                x_ret, y_ret, x_s, y_s, x_left, y_left, omega=omega)
+                                x_ret, y_ret, x_s, y_s, x_left, y_left, omega=omega,
+                                pool_is_concept=split.kind != "rand")
 
 
 def run_one(ctx, refs: References, out: Path, exp, seed, l_full, n_s, method, target, arm, S, rho, k, pair,
-            x_ret, y_ret, x_s, y_s, x_left, y_left, omega: float = 1.0) -> None:
+            x_ret, y_ret, x_s, y_s, x_left, y_left, omega: float = 1.0, pool_is_concept: bool = True) -> None:
     from experiments.cifar_unlearning import run as R
 
     ul, ph = ctx.cfg["ul"], ctx.cfg["ph"]
@@ -551,7 +553,9 @@ def run_one(ctx, refs: References, out: Path, exp, seed, l_full, n_s, method, ta
     if method == "F" and len(x_left):
         # F's clean retain set: every image not in the forget pool, plus the pool images left in D that are not of the
         # forget classes (the iid part of a mix experiment: ordinary data, not unflagged forget-class images)
-        keep = ~torch.isin(y_left, torch.as_tensor(list(pair), device=y_left.device))
+        # (rand-C: the pool is random data, so every image left in D is ordinary data, class C included)
+        keep = (~torch.isin(y_left, torch.as_tensor(list(pair), device=y_left.device)) if pool_is_concept
+                else torch.ones(len(y_left), dtype=torch.bool, device=y_left.device))
         if keep.any():
             retain_rows = [(torch.cat([x_ret, x_left[keep]]),
                             onehot_targets(torch.cat([y_ret, y_left[keep]]), k, keep_scale))]
@@ -559,7 +563,8 @@ def run_one(ctx, refs: References, out: Path, exp, seed, l_full, n_s, method, ta
         retain_rows = [(torch.cat([x_ret, x_left]), onehot_targets(torch.cat([y_ret, y_left]), k, keep_scale))]
     sources = list(retain_rows)
     if method in ("F", "FR"):
-        oracle = R.predict_logits(refs.model(0), x_s) if target == "oracle" else None
+        oracle = (R.predict_logits(refs.model(0), x_s) if target == "oracle"
+                  else R.predict_logits(refs.model(l_full - n_s), x_s) if target == "oracle_ut" else None)
         ad = R.predict_logits(refs.model(l_full), x_s) if target == "approx" else None
         t_s = forget_targets(ctx.loss, target, oracle, ad, y_s, k, pair, rho)
         if omega < 1.0:
