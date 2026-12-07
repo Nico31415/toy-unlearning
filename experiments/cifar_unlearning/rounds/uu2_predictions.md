@@ -5,6 +5,12 @@ From the diagonal-network model and the `uu` round (`claude/cifar_uu_round_resul
 trained from scratch on X, c the factor on every parameter (logits scale by about c^2). Setting 1: F_full = the horse
 class (mix-7-1). Setting 2: F_full = 3000 stratified random images of D (rand-7). Both settings pretrain on the same D.
 
+Fine-tuning runs 5000 steps (the uu numbers quoted below are at 3000).
+
+| # | Prediction | Basis |
+|---|---|---|
+| E1 | With R at c <= 0.25, accuracy on the retained classes keeps recovering after 3000 steps and ends within about 1 point of A(R) by 5000, while A_f stays at 0. | uu: 0.83 at step 1000, 0.877 at 3000 and rising; no horse data to relearn from |
+
 ## Setting 1: unlearning the horse class (reference A(R), never saw a horse)
 
 | # | Prediction | Basis |

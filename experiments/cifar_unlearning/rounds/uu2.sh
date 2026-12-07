@@ -15,7 +15,8 @@ ROOT=data/cifar_unlearning/mseaug_uu2
 OLD=data/cifar_unlearning/mseaug_uu
 source experiments/cifar_unlearning/rounds/_phase.sh
 A="$A --n_probe 1000 --n_forget 3000"
-DYN="--ul_stop_rule none --ul_lr 1e-3 --ul_eval_every 100 --ul_max_steps 3000 --ph_curve_points 30 $BN"
+# 5000 fine-tuning steps (uu had 3000): enough to see whether accuracy on the retained classes recovers after shrinking
+DYN="--ul_stop_rule none --ul_lr 1e-3 --ul_eval_every 100 --ul_max_steps 5000 --ph_curve_points 36 $BN"
 RS="--ph_arms full --ph_rs_mode all --ph_c 0.125 0.25 0.35 0.5 1 1.5 2 5 10"
 NS="--ph_nF 100 300 1000 3000"
 ns=$(echo $SEEDS | wc -w)
