@@ -301,7 +301,7 @@ def run_limit_fresh_samples(alpha, tpt, f, afts, ss, mode, nseed=8, seed0=1000):
 
 def unlearned_models(f, ss, ws, stops, alpha=0.5, tpt=128.0, aft=1.0, nseed=24, seed0=1000):
     """Rebuild the unlearned models of run_flow_fresh_two (same seeds, same data) and stop each at its own time.
-    stops[(s, w)] = fine-tuning time at which to keep the model. Shared fraction f.
+    stops[(s, w)] = fine-tuning time (or list of times) at which to keep the model. Shared fraction f.
     Returns dict name -> (theta [seed, D], c scalar), plus data needed for relearning and the references
     A(D), A(R) (retrained on the pretraining retain set) and init (the rich initialisation)."""
     D, DT, c0 = grid.D, grid.DT, np.sqrt(grid.K) / 2
@@ -322,10 +322,13 @@ def unlearned_models(f, ss, ws, stops, alpha=0.5, tpt=128.0, aft=1.0, nseed=24, 
         for w in ws:
             wrow = np.r_[np.full(k, 1 - abs(w)), np.full(k, w)][None, :, None]
             c = c0 * np.array(ss)[None, None, :]; th = np.repeat(thD[:, :, None], len(ss), 2)
-            stop = {j: int(round(stops[(ss[j], w)] / DT)) for j in range(len(ss))}; nmax = max(stop.values())
+            stop = {j: [int(round(v / DT)) for v in np.atleast_1d(stops[(ss[j], w)])] for j in range(len(ss))}
+            nmax = max(max(v) for v in stop.values()); multi = any(len(np.atleast_1d(stops[(ss[j], w)])) > 1 for j in range(len(ss)))
             for it in range(nmax + 1):
                 for j in range(len(ss)):
-                    if stop[j] == it: models[f"s={ss[j]:g}, w={w:g}"] = (th[:, :, j].copy(), c0 * ss[j])
+                    if it in stop[j]:
+                        key = f"s={ss[j]:g}, w={w:g}" + (f", t={it * DT:g}" if multi else "")
+                        models[key] = (th[:, :, j].copy(), c0 * ss[j])
                 if it == nmax: break
                 th = th - DT * (XT @ (wrow * (X @ (c * np.sinh(2 * th)) - y[:, :, None])))
         return models, bs, Bs
