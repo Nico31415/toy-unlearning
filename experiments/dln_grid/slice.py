@@ -77,3 +77,53 @@ def run(alpha, tpt, sigma2, goal, afts, ss, nseed=24, t_ft=32.0, seed0=1000):
         T = T - DT * (XT @ (A * pred - Bc * y[:, :, None]))
     assert np.isfinite(out).sum() > 0
     return cfg, out, recs * DT
+
+
+def _dual_limit(X, tgt, th_init, c, tol=1e-11, maxit=300):
+    """t -> infinity of gradient flow on the squared loss to targets tgt, from theta = th_init (any positive row weights):
+    theta stays in th_init - span(X^T), and the flow ends at the interpolator X c sinh(2 theta) = tgt, i.e. the Bregman
+    projection of the start. Solved by Newton on the convex dual  phi(nu) = sum_d c/2 cosh(2(th_init - X^T nu)) + nu . tgt."""
+    nu = np.zeros(X.shape[0])
+    phi = lambda v: (c / 2 * np.cosh(2 * (th_init - X.T @ v))).sum() + v @ tgt
+    for _ in range(maxit):
+        th = th_init - X.T @ nu; r = X @ (c * np.sinh(2 * th)) - tgt
+        if np.abs(r).max() < tol: break
+        J = X @ (2 * c * np.cosh(2 * th)[:, None] * X.T)
+        step = np.linalg.lstsq(J, r, rcond=None)[0]; a, f0 = 1.0, phi(nu)
+        while phi(nu + a * step) > f0 and a > 1e-10: a /= 2
+        nu = nu + a * step
+    return c * np.sinh(2 * (th_init - X.T @ nu)), np.abs(r).max()
+
+
+def run_limit(alpha, tpt, sigma2, goal, afts, ss, nseed=24, seed0=1000):
+    """The t -> infinity end point of run(): same data, same rows. Returns cfg, out [S, C, metrics], residual [S, C]."""
+    D, DT, c0 = grid.D, grid.DT, np.sqrt(grid.K) / 2
+    out, resid, cfg = [], [], []
+    for i in range(nseed):
+        bs, Xr, yr, Xf, yf, B = grid.make_data(seed0 + i, alpha, sigma2); n = Xr.shape[0]
+        rng = np.random.default_rng(10_000 + seed0 + i)
+        Xn = np.zeros((n, D)); Xn[:, B["Mf"]] = rng.standard_normal((n, len(B["Mf"]))) / np.sqrt(D)
+        V = 0.5 * ((bs[B["Mr"]] ** 2).sum() + (bs[B["Mf"]] ** 2).sum()) / D
+        X = np.vstack([Xr, Xf, Xn]); y = np.concatenate([yr, yf, Xn @ bs + np.sqrt(sigma2 * V) * rng.standard_normal(n)])
+        X0 = X[:2 * n]; y0 = y[:2 * n]; th = np.zeros(D)
+        for _ in range(int(round(tpt / DT))): th -= DT * X0.T @ (X0 @ (c0 * np.sinh(2 * th)) - y0)
+        mr = np.zeros(D); mr[B["Mr"]] = 1; mf = np.zeros(D); mf[B["Mf"]] = 1
+        se = lambda b, rows: ((X[rows] @ b - y[rows]) ** 2).sum() / (y[rows] ** 2).sum() if len(rows) else np.nan
+        o, rr = [], []
+        for a in afts:
+            k = int(round(a * D / 2))
+            for s in ss:
+                r2 = np.random.default_rng(777 + 31 * i + k)
+                if goal == "unlearn":
+                    Fi = 2 * n + np.arange(k); Ri = np.arange(k); rest = np.arange(n, 2 * n)
+                else:
+                    Fi = n + np.arange(k); pool = np.r_[np.arange(n), n + np.arange(k, n)]
+                    Ri = r2.choice(pool, k, replace=False); rest = n + np.arange(k, n)
+                rows = np.r_[Fi, Ri]; tgt = np.r_[np.zeros(k), y[Ri]]
+                b, res = _dual_limit(X[rows], tgt, th, s * c0)
+                e2 = (b - bs) ** 2
+                o.append([(e2 * mf).sum() / (bs ** 2 * mf).sum(), (e2 * mr).sum() / (bs ** 2 * mr).sum(),
+                          se(b, np.arange(n)), se(b, np.arange(n, 2 * n)), se(b, Fi), se(b, rest)]); rr.append(res)
+                if i == 0: cfg.append(dict(alpha_FT=a, n_F=k, n_Rp=k, s=s))
+        out.append(o); resid.append(rr)
+    return cfg, np.array(out), np.array(resid)
