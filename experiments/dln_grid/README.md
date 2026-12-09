@@ -1,9 +1,9 @@
 # DLN unlearning grid
 
-`grid.py` simulates gradient flow (Euler, dt = 0.04) on a diagonal linear network, beta = u*u - v*v, with rich initialisation k = 1e-3, D = 200, 24 seeds. The model, data and metrics are defined in the docstring. Run: `python grid.py --task i --out DIR` (`--list` shows the 48 conditions).
+`grid.py` simulates gradient flow (Euler, dt = 0.04) on a diagonal linear network, beta = u*u - v*v, with rich initialisation k = 1e-3, D = 200, 24 seeds. The model, data and metrics are defined in the docstring. Run: `python grid.py --task i --out DIR` (`--list` shows the 72 conditions).
 
-**Pretraining conditions (48 files)**
-- alpha_PT: 0.1, 0.3, 0.5, 1
+**Pretraining conditions (72 files)**
+- alpha_PT: 0.1, 0.3, 0.5, 1, 2, 4. alpha_PT = 1 (alpha_PT·D samples = D features) is the interpolation peak: with sigma^2 = 0.5 converged, A(𝒟) has E_f ≈ 2.6. alpha_PT = 2 and 4 sit past it.
 - t_PT: 2, 8, 32, 128. Train error on R is 0.25–0.9 at t = 2 and about 0 by t = 60 for every alpha.
 - sigma^2: 0, 0.1, 0.5. Label-noise variance relative to the clean label variance; the same for retain and forget samples.
 

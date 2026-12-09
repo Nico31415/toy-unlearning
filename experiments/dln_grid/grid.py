@@ -34,7 +34,7 @@ warnings.filterwarnings("ignore", category=RuntimeWarning)
 import numpy as np
 
 D, K, DT, RHO, FRACS = 200, 1e-3, 0.04, 0.2, (0.4, 0.2, 0.4)
-ALPHAS = (0.1, 0.3, 0.5, 1.0)
+ALPHAS = (0.1, 0.3, 0.5, 1.0, 2.0, 4.0)
 TPTS = (2.0, 8.0, 32.0, 128.0)              # pretraining time: train error on R ~0.25-0.9 at t=2, ~0 by t=60 for every alpha
 SIGMA2 = (0.0, 0.1, 0.5)
 SHARES = (0.1, 0.3, 0.6, 1.0)              # n_F / |F_full|
