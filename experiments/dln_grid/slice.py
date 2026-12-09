@@ -229,3 +229,40 @@ def run_limit_fresh_two(alpha, tpt, afts, ss, nseed=24, seed0=1000, forget_targe
                 o.append([(e2 * mf).sum() / (bs ** 2 * mf).sum(), (e2 * mr).sum() / (bs ** 2 * mr).sum()])
         out.append(o)
     return np.array(out)
+
+
+def run_flow_fresh_two(alpha, tpt, aft, ss, w=0.5, T=512.0, nrec=60, nseed=24, seed0=1000, forget_target="zero"):
+    """Gradient-flow trajectories (Euler, dt = grid.DT) of fine-tuning from s * A(D) on fresh R' (target y) and fresh F
+    (target 0, or the consistent target), |F| = |R'| = aft * D / 2, mu_r = 1 - |w|, mu_f = w (w >= 0).
+    Returns times [nrec], E [seed, s, (E_f, E_r), time], and the fraction of runs that diverged."""
+    D, DT, c0 = grid.D, grid.DT, np.sqrt(grid.K) / 2
+    k = int(round(aft * D / 2)); mu_r, mu_f = 1 - abs(w), w; S = len(ss)
+    Xs, ys, bss, ths, mrs, mfs = [], [], [], [], [], []
+    for i in range(nseed):
+        bs, Xr, yr, Xf, yf, B = grid.make_data(seed0 + i, alpha, 0.0, d=D)
+        X0 = np.vstack([Xr, Xf]); y0 = np.r_[yr, yf]; th = np.zeros(D)
+        for _ in range(int(round(tpt / DT))): th -= DT * X0.T @ (X0 @ (c0 * np.sinh(2 * th)) - y0)
+        rng = np.random.default_rng(30_000 + seed0 + i)
+        XR = np.zeros((k, D)); XR[:, B["Mr"]] = rng.standard_normal((k, len(B["Mr"]))) / np.sqrt(D)
+        XF = np.zeros((k, D)); XF[:, B["Mf"]] = rng.standard_normal((k, len(B["Mf"]))) / np.sqrt(D)
+        bo = bs.copy(); bo[B["F"]] = 0
+        Xs.append(np.vstack([XR, XF])); ys.append(np.r_[XR @ bs, (XF @ bo) if forget_target == "consistent" else np.zeros(k)])
+        bss.append(bs); ths.append(th)
+        mr = np.zeros(D); mr[B["Mr"]] = 1; mf = np.zeros(D); mf[B["Mf"]] = 1; mrs.append(mr); mfs.append(mf)
+    X, y, bs, mr, mf = map(np.array, (Xs, ys, bss, mrs, mfs)); XT = X.transpose(0, 2, 1).copy()
+    wrow = np.r_[np.full(k, mu_r), np.full(k, mu_f)][None, :, None]
+    c = c0 * np.array(ss)[None, None, :]; th = np.repeat(np.array(ths)[:, :, None], S, 2)
+    nsteps = int(round(T / DT)); rec = np.unique(np.r_[0, np.round(np.geomspace(1, nsteps, nrec - 1)).astype(int)])
+    out = np.full((nseed, S, 2, len(rec)), np.nan); alive = np.ones((nseed, 1, S), bool); j = 0
+    nf2 = (bs ** 2 * mf).sum(1)[:, None]; nr2 = (bs ** 2 * mr).sum(1)[:, None]
+    for it in range(nsteps + 1):
+        b = c * np.sinh(2 * th)
+        if it == rec[j]:
+            e2 = (b - bs[:, :, None]) ** 2
+            out[:, :, 0, j] = np.where(alive[:, 0], (e2 * mf[:, :, None]).sum(1) / nf2, np.nan)
+            out[:, :, 1, j] = np.where(alive[:, 0], (e2 * mr[:, :, None]).sum(1) / nr2, np.nan); j += 1
+            if j == len(rec): break
+        with np.errstate(all="ignore"):
+            th = np.where(alive, th - DT * (XT @ (wrow * (X @ b - y[:, :, None]))), th)
+        alive &= np.isfinite(th).all(1, keepdims=True) & (np.abs(th).max(1, keepdims=True) < 12)
+    return rec * DT, out, 1 - alive.mean()
