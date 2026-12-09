@@ -113,9 +113,10 @@ def stage2_retain_fresh(G1, alpha_FT, s, k=1e-3, sigma2=0.0):
     return Ef, Er, best[1]
 
 
-def stage2_two_types(G1, aR, aF, s, k=1e-3):
+def stage2_two_types(G1, aR, aF, s, k=1e-3, forget_target="zero"):
     """Fine-tuning from s * A(D) on two FRESH row types, converged (exact fit; any mu_r, mu_f > 0 give the same end point):
-    R' (aR * D rows on R+Sh, target beta*) and F (aF * D rows on Sh+F, target 0). Returns (E_f, E_r, residual).
+    R' (aR * D rows on R+Sh, target beta*) and F (aF * D rows on Sh+F). forget_target 'zero': target vector 0;
+    'consistent': beta* on Sh and 0 on F-only (A(R)'s outputs in the large-sample limit). Returns (E_f, E_r, residual).
     In each group the inputs sum_a w_ag (b^a + z_a) are one Gaussian: mean sum_a w_ag b^a, variance sum_a w_ag^2 tau_a^2."""
     c = s * np.sqrt(k) / 2; al = {"R": aR, "F": aF}; seen = {"R": ("R",), "Sh": ("R", "F"), "F": ("F",)}
     def grids(lv):
@@ -123,7 +124,8 @@ def stage2_two_types(G1, aR, aF, s, k=1e-3):
         for g in ("R", "Sh", "F"):
             ww, b, beta1, theta1, _, _ = G1[g]
             th = 1 / sum(al[a] / V[a] for a in seen[g]); w = {a: th * al[a] / V[a] for a in seen[g]}
-            mean = w.get("R", 0.0) * b                                   # targets: beta* for R', 0 for F
+            bF = b if (forget_target == "consistent" and g == "Sh") else 0.0 * b
+            mean = w.get("R", 0.0) * b + w.get("F", 0.0) * bF           # target vectors: beta* for R'; 0 or beta*_Sh for F
             sd = np.sqrt(sum(w[a] ** 2 * tau[a] ** 2 for a in seen[g]))
             x = mean[..., None] + sd * _x; W = ww[..., None] * _w
             beta, _, dx = chan(x, th, c, h=theta1[..., None])
@@ -135,7 +137,8 @@ def stage2_two_types(G1, aR, aF, s, k=1e-3):
             W, b, beta, th, dx = G[g]
             for a in seen[g]:
                 V[a] += P[g] * th * (W * dx).sum()
-                E[a] += P[g] * (W * (beta - (b if a == "R" else 0.0)) ** 2).sum()
+                tgt = b if (a == "R" or (forget_target == "consistent" and g == "Sh")) else 0.0
+                E[a] += P[g] * (W * (beta - tgt) ** 2).sum()
         return [np.log(V["R"] / VR), np.log(V["F"] / VF), np.log(E["R"] / aR / tR ** 2), np.log(E["F"] / aF / tF ** 2)]
     best = None
     for v0, t0 in ((0.3, 0.5), (0.1, 0.3), (0.6, 1.0), (0.03, 0.1)):

@@ -207,7 +207,7 @@ def run_limit_retain_unlearn(alpha, tpt, sigma2, afts, ss, fresh, nseed=24, seed
     return np.array(out), np.array(refs)
 
 
-def run_limit_fresh_two(alpha, tpt, afts, ss, nseed=24, seed0=1000):
+def run_limit_fresh_two(alpha, tpt, afts, ss, nseed=24, seed0=1000, forget_target="zero"):
     """Converged fine-tuning from s * A(D) on fresh R' (target y) and fresh F (target 0), |F| = |R'| = alpha_FT * D / 2,
     clean labels. Exact fit (Bregman projection); mu_r, mu_f > 0 do not enter. Returns [seed, alpha_FT * s, (E_f, E_r)]."""
     D, DT, c0 = grid.D, grid.DT, np.sqrt(grid.K) / 2; out = []
@@ -221,7 +221,9 @@ def run_limit_fresh_two(alpha, tpt, afts, ss, nseed=24, seed0=1000):
         XF = np.zeros((kmax, D)); XF[:, B["Mf"]] = rng.standard_normal((kmax, len(B["Mf"]))) / np.sqrt(D)
         o = []
         for a in afts:
-            k = int(round(a * D / 2)); X = np.vstack([XR[:k], XF[:k]]); t = np.r_[XR[:k] @ bs, np.zeros(k)]
+            k = int(round(a * D / 2)); X = np.vstack([XR[:k], XF[:k]])
+            bo = bs.copy(); bo[B["F"]] = 0                                # consistent forget target: beta* on Sh, 0 on F-only
+            t = np.r_[XR[:k] @ bs, (XF[:k] @ bo) if forget_target == "consistent" else np.zeros(k)]
             for s in ss:
                 b, _ = _dual_limit(X, t, th, s * c0); e2 = (b - bs) ** 2
                 o.append([(e2 * mf).sum() / (bs ** 2 * mf).sum(), (e2 * mr).sum() / (bs ** 2 * mr).sum()])
