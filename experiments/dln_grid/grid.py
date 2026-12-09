@@ -25,6 +25,7 @@ Recorded (pretraining of A(D) and every fine-tuning configuration, at log-spaced
   err_F         train error on F against its (noisy) training labels: sum (x.beta - y)^2 / sum y^2
   err_rest      the same on F_full minus F (seen in pretraining, not given to the method)
   err_R         the same on R
+  err_Ffull     the same on all of F_full (added after the first 72-file run; absent there)
   d_ul, d_ut    ||beta - beta_ref||^2 / ||beta*||^2 to A(R) and to A(D minus F)
 Diverged runs (|theta| > 12) are frozen; t_div records when (inf if never). Their records after t_div are NaN and
 leave the means, so a mean at time t is over runs still finite at t. Ascent (w < 0) always diverges in finite time.
@@ -43,7 +44,7 @@ PS = (0.1, 0.3, 0.5, "all")                # |F| / (|F| + |R'|)
 SS = (0.01, 0.1, 0.3, 1.0, 3.0)
 GOALS = ("untrain", "unlearn")
 T_FT, NREC = 32.0, 41
-METRICS = ("E_f", "E_r", "err_F", "err_rest", "err_R", "d_ul", "d_ut")
+METRICS = ("E_f", "E_r", "err_F", "err_rest", "err_R", "d_ul", "d_ut", "err_Ffull")
 PT_METRICS = ("E_f", "E_r", "err_R", "err_Ffull") + tuple(f"err_F@{s:g}" for s in SHARES) + tuple(f"err_rest@{s:g}" for s in SHARES)
 
 
@@ -164,7 +165,7 @@ def run_condition(alpha, tpt, sigma2, nseed, seed0=1000, t_ft=T_FT, quick=None):
             if it == rsf[j]:
                 Ef, Er = test_err(b)
                 m = np.stack([Ef, Er, set_err(pred, y, mF), set_err(pred, y, mRest), set_err(pred, y, rowR),
-                              ((b - b_AR[:, :, None]) ** 2).sum(1) / b2[:, None], ((b - bUT) ** 2).sum(1) / b2[:, None]], 2)
+                              ((b - b_AR[:, :, None]) ** 2).sum(1) / b2[:, None], ((b - bUT) ** 2).sum(1) / b2[:, None], set_err(pred, y, rowFF)], 2)
                 out[:, :, :, j] = np.where(alive.transpose(0, 2, 1), m, np.nan); j += 1
             if it == nft: break
             grad = XT @ (At * pred - TCt * y[:, :, None])
