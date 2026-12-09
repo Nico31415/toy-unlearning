@@ -111,3 +111,39 @@ def stage2_retain_fresh(G1, alpha_FT, s, k=1e-3, sigma2=0.0):
     Ef = (P["Sh"] * pe["Sh"] + P["F"] * eF) / (P["Sh"] * pb["Sh"] + P["F"] * bbF)
     Er = (P["R"] * pe["R"] + P["Sh"] * pe["Sh"]) / (P["R"] * pb["R"] + P["Sh"] * pb["Sh"])
     return Ef, Er, best[1]
+
+
+def stage2_two_types(G1, aR, aF, s, k=1e-3):
+    """Fine-tuning from s * A(D) on two FRESH row types, converged (exact fit; any mu_r, mu_f > 0 give the same end point):
+    R' (aR * D rows on R+Sh, target beta*) and F (aF * D rows on Sh+F, target 0). Returns (E_f, E_r, residual).
+    In each group the inputs sum_a w_ag (b^a + z_a) are one Gaussian: mean sum_a w_ag b^a, variance sum_a w_ag^2 tau_a^2."""
+    c = s * np.sqrt(k) / 2; al = {"R": aR, "F": aF}; seen = {"R": ("R",), "Sh": ("R", "F"), "F": ("F",)}
+    def grids(lv):
+        VR, VF, tR, tF = np.exp(lv); V = {"R": VR, "F": VF}; tau = {"R": tR, "F": tF}; out = {}
+        for g in ("R", "Sh", "F"):
+            ww, b, beta1, theta1, _, _ = G1[g]
+            th = 1 / sum(al[a] / V[a] for a in seen[g]); w = {a: th * al[a] / V[a] for a in seen[g]}
+            mean = w.get("R", 0.0) * b                                   # targets: beta* for R', 0 for F
+            sd = np.sqrt(sum(w[a] ** 2 * tau[a] ** 2 for a in seen[g]))
+            x = mean[..., None] + sd * _x; W = ww[..., None] * _w
+            beta, _, dx = chan(x, th, c, h=theta1[..., None])
+            out[g] = (W, np.broadcast_to(b[..., None], beta.shape), beta, th, dx)
+        return out
+    def eqs(lv):
+        VR, VF, tR, tF = np.exp(lv); G = grids(lv); V = {"R": 0.0, "F": 0.0}; E = {"R": 0.0, "F": 0.0}
+        for g in G:
+            W, b, beta, th, dx = G[g]
+            for a in seen[g]:
+                V[a] += P[g] * th * (W * dx).sum()
+                E[a] += P[g] * (W * (beta - (b if a == "R" else 0.0)) ** 2).sum()
+        return [np.log(V["R"] / VR), np.log(V["F"] / VF), np.log(E["R"] / aR / tR ** 2), np.log(E["F"] / aF / tF ** 2)]
+    best = None
+    for v0, t0 in ((0.3, 0.5), (0.1, 0.3), (0.6, 1.0), (0.03, 0.1)):
+        sol = root(eqs, np.log([v0, v0, t0, t0]), method="hybr", options=dict(xtol=1e-12)); r = np.abs(eqs(sol.x)).max()
+        if best is None or r < best[1]: best = (sol.x, r)
+        if r < 1e-9: break
+    G = grids(best[0])
+    pe = {g: (G[g][0] * (G[g][2] - G[g][1]) ** 2).sum() for g in G}; pb = {g: (G[g][0] * G[g][1] ** 2).sum() for g in G}
+    Ef = (P["Sh"] * pe["Sh"] + P["F"] * pe["F"]) / (P["Sh"] * pb["Sh"] + P["F"] * pb["F"])
+    Er = (P["R"] * pe["R"] + P["Sh"] * pe["Sh"]) / (P["R"] * pb["R"] + P["Sh"] * pb["Sh"])
+    return Ef, Er, best[1]

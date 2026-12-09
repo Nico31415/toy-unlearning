@@ -205,3 +205,25 @@ def run_limit_retain_unlearn(alpha, tpt, sigma2, afts, ss, fresh, nseed=24, seed
                 o.append([*tests(b), err(b, Xr, yr), err(b, Xf, yf), err(b, Xp[:m], yp[:m])])
         out.append(o)
     return np.array(out), np.array(refs)
+
+
+def run_limit_fresh_two(alpha, tpt, afts, ss, nseed=24, seed0=1000):
+    """Converged fine-tuning from s * A(D) on fresh R' (target y) and fresh F (target 0), |F| = |R'| = alpha_FT * D / 2,
+    clean labels. Exact fit (Bregman projection); mu_r, mu_f > 0 do not enter. Returns [seed, alpha_FT * s, (E_f, E_r)]."""
+    D, DT, c0 = grid.D, grid.DT, np.sqrt(grid.K) / 2; out = []
+    for i in range(nseed):
+        bs, Xr, yr, Xf, yf, B = grid.make_data(seed0 + i, alpha, 0.0, d=D)
+        X0 = np.vstack([Xr, Xf]); y0 = np.r_[yr, yf]; th = np.zeros(D)
+        for _ in range(int(round(tpt / DT))): th -= DT * X0.T @ (X0 @ (c0 * np.sinh(2 * th)) - y0)
+        mr = np.zeros(D); mr[B["Mr"]] = 1; mf = np.zeros(D); mf[B["Mf"]] = 1
+        rng = np.random.default_rng(30_000 + seed0 + i); kmax = int(round(max(afts) * D / 2))
+        XR = np.zeros((kmax, D)); XR[:, B["Mr"]] = rng.standard_normal((kmax, len(B["Mr"]))) / np.sqrt(D)
+        XF = np.zeros((kmax, D)); XF[:, B["Mf"]] = rng.standard_normal((kmax, len(B["Mf"]))) / np.sqrt(D)
+        o = []
+        for a in afts:
+            k = int(round(a * D / 2)); X = np.vstack([XR[:k], XF[:k]]); t = np.r_[XR[:k] @ bs, np.zeros(k)]
+            for s in ss:
+                b, _ = _dual_limit(X, t, th, s * c0); e2 = (b - bs) ** 2
+                o.append([(e2 * mf).sum() / (bs ** 2 * mf).sum(), (e2 * mr).sum() / (bs ** 2 * mr).sum()])
+        out.append(o)
+    return np.array(out)
