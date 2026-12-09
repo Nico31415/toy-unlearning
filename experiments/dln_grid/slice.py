@@ -297,3 +297,68 @@ def run_limit_fresh_samples(alpha, tpt, f, afts, ss, mode, nseed=8, seed0=1000):
         return out
     finally:
         grid.FRACS = old
+
+
+def unlearned_models(f, ss, ws, stops, alpha=0.5, tpt=128.0, aft=1.0, nseed=24, seed0=1000):
+    """Rebuild the unlearned models of run_flow_fresh_two (same seeds, same data) and stop each at its own time.
+    stops[(s, w)] = fine-tuning time at which to keep the model. Shared fraction f.
+    Returns dict name -> (theta [seed, D], c scalar), plus data needed for relearning and the references
+    A(D), A(R) (retrained on the pretraining retain set) and init (the rich initialisation)."""
+    D, DT, c0 = grid.D, grid.DT, np.sqrt(grid.K) / 2
+    r = (1 - f) / 2; old = grid.FRACS; grid.FRACS = (r, f, r)
+    try:
+        k = int(round(aft * D / 2)); Xs, ys, bss, thD, thR, Bs = [], [], [], [], [], []
+        for i in range(nseed):
+            bs, Xr, yr, Xf, yf, B = grid.make_data(seed0 + i, alpha, 0.0, d=D)
+            X0 = np.vstack([Xr, Xf]); y0 = np.r_[yr, yf]; th = np.zeros(D); thr = np.zeros(D)
+            for _ in range(int(round(tpt / DT))):
+                th -= DT * X0.T @ (X0 @ (c0 * np.sinh(2 * th)) - y0); thr -= DT * Xr.T @ (Xr @ (c0 * np.sinh(2 * thr)) - yr)
+            rng = np.random.default_rng(30_000 + seed0 + i)
+            XR = np.zeros((k, D)); XR[:, B["Mr"]] = rng.standard_normal((k, len(B["Mr"]))) / np.sqrt(D)
+            XF = np.zeros((k, D)); XF[:, B["Mf"]] = rng.standard_normal((k, len(B["Mf"]))) / np.sqrt(D)
+            Xs.append(np.vstack([XR, XF])); ys.append(np.r_[XR @ bs, np.zeros(k)]); bss.append(bs); thD.append(th); thR.append(thr); Bs.append(B)
+        X, y, bs = map(np.array, (Xs, ys, bss)); XT = X.transpose(0, 2, 1).copy(); thD = np.array(thD)
+        models = {"A(D)": (thD, c0), "A(R)": (np.array(thR), c0), "init": (np.zeros_like(thD), c0)}
+        for w in ws:
+            wrow = np.r_[np.full(k, 1 - abs(w)), np.full(k, w)][None, :, None]
+            c = c0 * np.array(ss)[None, None, :]; th = np.repeat(thD[:, :, None], len(ss), 2)
+            stop = {j: int(round(stops[(ss[j], w)] / DT)) for j in range(len(ss))}; nmax = max(stop.values())
+            for it in range(nmax + 1):
+                for j in range(len(ss)):
+                    if stop[j] == it: models[f"s={ss[j]:g}, w={w:g}"] = (th[:, :, j].copy(), c0 * ss[j])
+                if it == nmax: break
+                th = th - DT * (XT @ (wrow * (X @ (c * np.sinh(2 * th)) - y[:, :, None])))
+        return models, bs, Bs
+    finally:
+        grid.FRACS = old
+
+
+def relearn(models, bs, Bs, f, afts_rl, alpha_flow=0.3, T=1024.0, nrec=100, seed0=1000):
+    """Forget-only relearning with true labels on fresh forget samples.
+    Q1: converged forget error for each alpha_RL (exact end point).  Q2: forget-error trajectory at alpha_flow.
+    Returns conv[name] [seed, len(afts_rl)], times, traj[name] [seed, time]."""
+    D, DT = grid.D, grid.DT; nseed = bs.shape[0]; nmax = int(round(max(max(afts_rl), alpha_flow) * D))
+    XF2 = []
+    for i in range(nseed):
+        rng = np.random.default_rng(50_000 + seed0 + i); Xn = np.zeros((nmax, D)); Xn[:, Bs[i]["Mf"]] = rng.standard_normal((nmax, len(Bs[i]["Mf"]))) / np.sqrt(D); XF2.append(Xn)
+    XF2 = np.array(XF2); yF2 = np.einsum("snd,sd->sn", XF2, bs)
+    mf = np.array([np.isin(np.arange(D), B["Mf"]).astype(float) for B in Bs]); nf2 = (bs ** 2 * mf).sum(1)
+    Ef = lambda b: ((b - bs) ** 2 * mf).sum(-1) / nf2
+    conv = {}
+    for name, (th, c) in models.items():
+        out = np.zeros((nseed, len(afts_rl)))
+        for i in range(nseed):
+            for a_i, a in enumerate(afts_rl):
+                m = int(round(a * D)); b = _flow_limit(XF2[i, :m], yF2[i, :m], th[i], c, Bs[i]["Mf"])
+                out[i, a_i] = ((b - bs[i]) ** 2 * mf[i]).sum() / nf2[i]
+        conv[name] = out
+    m = int(round(alpha_flow * D)); X = XF2[:, :m]; y = yF2[:, :m]; XT = X.transpose(0, 2, 1).copy()
+    names = list(models); TH = np.stack([models[n][0] for n in names], 2); C = np.array([models[n][1] for n in names])[None, None, :]
+    nsteps = int(round(T / DT)); rec = np.unique(np.r_[0, np.round(np.geomspace(1, nsteps, nrec - 1)).astype(int)]); traj = np.zeros((nseed, len(names), len(rec))); j = 0
+    for it in range(nsteps + 1):
+        b = C * np.sinh(2 * TH)
+        if it == rec[j]:
+            traj[:, :, j] = ((b - bs[:, :, None]) ** 2 * mf[:, :, None]).sum(1) / nf2[:, None]; j += 1
+            if j == len(rec): break
+        TH = TH - DT * (XT @ (X @ b - y[:, :, None]))
+    return conv, rec * DT, {n: traj[:, q] for q, n in enumerate(names)}
