@@ -266,3 +266,34 @@ def run_flow_fresh_two(alpha, tpt, aft, ss, w=0.5, T=512.0, nrec=60, nseed=24, s
             th = np.where(alive, th - DT * (XT @ (wrow * (X @ b - y[:, :, None]))), th)
         alive &= np.isfinite(th).all(1, keepdims=True) & (np.abs(th).max(1, keepdims=True) < 12)
     return rec * DT, out, 1 - alive.mean()
+
+
+def run_limit_fresh_samples(alpha, tpt, f, afts, ss, mode, nseed=8, seed0=1000):
+    """Converged (t -> infinity) fine-tuning from s * A(D) with shared fraction f, clean labels, fresh data.
+    mode 'retain': |R'| = alpha_FT * D retain rows, no forget rows (w = 0).
+    mode 'zero':   |F| = |R'| = alpha_FT * D / 2, forget target 0 (any w > 0 gives the same end point).
+    Returns E [seed, alpha_FT, s, (E_f, E_r)]."""
+    D, DT, c0 = grid.D, grid.DT, np.sqrt(grid.K) / 2
+    r = (1 - f) / 2; old = grid.FRACS; grid.FRACS = (r, f, r)
+    try:
+        out = np.full((nseed, len(afts), len(ss), 2), np.nan)
+        for i in range(nseed):
+            bs, Xr, yr, Xf, yf, B = grid.make_data(seed0 + i, alpha, 0.0, d=D)
+            X0 = np.vstack([Xr, Xf]); y0 = np.r_[yr, yf]; th = np.zeros(D)
+            for _ in range(int(round(tpt / DT))): th -= DT * X0.T @ (X0 @ (c0 * np.sinh(2 * th)) - y0)
+            mr = np.zeros(D); mr[B["Mr"]] = 1; mf = np.zeros(D); mf[B["Mf"]] = 1
+            rng = np.random.default_rng(40_000 + seed0 + i); nmax = D
+            XR = np.zeros((nmax, D)); XR[:, B["Mr"]] = rng.standard_normal((nmax, len(B["Mr"]))) / np.sqrt(D)
+            XF = np.zeros((nmax, D)); XF[:, B["Mf"]] = rng.standard_normal((nmax, len(B["Mf"]))) / np.sqrt(D)
+            for a_i, a in enumerate(afts):
+                for s_i, s in enumerate(ss):
+                    if mode == "retain":
+                        m = int(round(a * D)); b = _flow_limit(XR[:m], XR[:m] @ bs, th, s * c0, B["Mr"])
+                    else:
+                        k = int(round(a * D / 2)); X = np.vstack([XR[:k], XF[:k]])
+                        b, _ = _dual_limit(X, np.r_[XR[:k] @ bs, np.zeros(k)], th, s * c0)
+                    e2 = (b - bs) ** 2
+                    out[i, a_i, s_i] = ((e2 * mf).sum() / (bs ** 2 * mf).sum(), (e2 * mr).sum() / (bs ** 2 * mr).sum())
+        return out
+    finally:
+        grid.FRACS = old
