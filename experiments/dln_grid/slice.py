@@ -127,3 +127,34 @@ def run_limit(alpha, tpt, sigma2, goal, afts, ss, nseed=24, seed0=1000):
                 if i == 0: cfg.append(dict(alpha_FT=a, n_F=k, n_Rp=k, s=s))
         out.append(o); resid.append(rr)
     return cfg, np.array(out), np.array(resid)
+
+
+def run_limit_retain(alpha, tpt, sigma2, goal, afts, ss, nF_untrain=None, nseed=24, seed0=1000):
+    """t -> infinity of retain-only fine-tuning (w = 0) from s * A(D).  |R'| = alpha_FT * D.
+    unlearn: R' = the first |R'| samples of R.   untrain: F = the first nF_untrain samples of F_full (default |F_full|/2),
+    R' a random draw from D minus F.  Metrics: E_f, E_r, err_R, err_Ffull, err_F (the seen F; untrain), err_rest (F_full minus F)."""
+    D, DT, c0 = grid.D, grid.DT, np.sqrt(grid.K) / 2
+    out, cfg = [], []
+    for i in range(nseed):
+        bs, Xr, yr, Xf, yf, B = grid.make_data(seed0 + i, alpha, sigma2); n = Xr.shape[0]
+        X = np.vstack([Xr, Xf]); y = np.r_[yr, yf]; th = np.zeros(D)
+        for _ in range(int(round(tpt / DT))): th -= DT * X.T @ (X @ (c0 * np.sinh(2 * th)) - y)
+        mr = np.zeros(D); mr[B["Mr"]] = 1; mf = np.zeros(D); mf[B["Mf"]] = 1
+        se = lambda b, rows: ((X[rows] @ b - y[rows]) ** 2).sum() / (y[rows] ** 2).sum() if len(rows) else np.nan
+        nF = n // 2 if nF_untrain is None else nF_untrain
+        Fi = n + np.arange(nF) if goal == "untrain" else np.array([], int)
+        rest = n + np.arange(nF, n) if goal == "untrain" else n + np.arange(n)
+        pool = np.arange(n) if goal == "unlearn" else np.r_[np.arange(n), rest]
+        perm = np.random.default_rng(555 + i).permutation(pool)
+        o = []
+        for a in afts:
+            m = int(round(a * D)); Ri = np.arange(m) if goal == "unlearn" else perm[:m]
+            assert m <= len(pool)
+            for s in ss:
+                b, _ = _dual_limit(X[Ri], y[Ri], th, s * c0) if m else (s * c0 * np.sinh(2 * th), 0)
+                e2 = (b - bs) ** 2
+                o.append([(e2 * mf).sum() / (bs ** 2 * mf).sum(), (e2 * mr).sum() / (bs ** 2 * mr).sum(),
+                          se(b, np.arange(n)), se(b, np.arange(n, 2 * n)), se(b, Fi), se(b, rest)])
+                if i == 0: cfg.append(dict(alpha_FT=a, n_Rp=m, s=s, n_F=len(Fi)))
+        out.append(o)
+    return cfg, np.array(out)
