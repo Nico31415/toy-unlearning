@@ -158,3 +158,50 @@ def run_limit_retain(alpha, tpt, sigma2, goal, afts, ss, nF_untrain=None, nseed=
                 if i == 0: cfg.append(dict(alpha_FT=a, n_Rp=m, s=s, n_F=len(Fi)))
         out.append(o)
     return cfg, np.array(out)
+
+
+def _flow_limit(X, y, th_init, c, active):
+    """t -> infinity of gradient flow on 1/2 ||X beta - y||^2 from theta = th_init, beta = c sinh(2 theta).
+    theta moves only in th_init - span(X^T). If X has fewer rows than its active columns (generic: an exact fit exists),
+    the limit is the Bregman projection (_dual_limit). Otherwise X has full column rank on `active`, the affine set is all
+    of the active coordinates, and the limit is the least-squares fit there, with the other coordinates left at the start."""
+    if X.shape[0] < len(active):
+        return _dual_limit(X, y, th_init, c)[0]
+    b = c * np.sinh(2 * th_init)
+    b[active] = np.linalg.lstsq(X[:, active], y, rcond=None)[0]
+    return b
+
+
+def run_limit_retain_unlearn(alpha, tpt, sigma2, afts, ss, fresh, nseed=24, seed0=1000):
+    """Unlearning by converged retain-only fine-tuning (w = 0) from s * A(D), |R'| = alpha_FT * D.
+    fresh=False: R' = the first |R'| samples of R (noisy labels as in pretraining).
+    fresh=True:  R' = new retain samples (labels with the same noise level), not seen in pretraining.
+    Metrics: E_f, E_r, err_R (train, pretraining R), err_Ffull, err_Rp (the R' used). Also returns A(R)'s E_f, E_r."""
+    D, DT, c0 = grid.D, grid.DT, np.sqrt(grid.K) / 2
+    out, refs = [], []
+    for i in range(nseed):
+        bs, Xr, yr, Xf, yf, B = grid.make_data(seed0 + i, alpha, sigma2); n = Xr.shape[0]
+        V = 0.5 * ((bs[B["Mr"]] ** 2).sum() + (bs[B["Mf"]] ** 2).sum()) / D
+        mr = np.zeros(D); mr[B["Mr"]] = 1; mf = np.zeros(D); mf[B["Mf"]] = 1
+        tests = lambda b: ((((b - bs) ** 2) * mf).sum() / (bs ** 2 * mf).sum(), (((b - bs) ** 2) * mr).sum() / (bs ** 2 * mr).sum())
+        def pre(X, y):
+            th = np.zeros(D)
+            for _ in range(int(round(tpt / DT))): th -= DT * X.T @ (X @ (c0 * np.sinh(2 * th)) - y)
+            return th
+        th = pre(np.vstack([Xr, Xf]), np.r_[yr, yf]); refs.append(tests(c0 * np.sinh(2 * pre(Xr, yr))))
+        mmax = int(round(max(afts) * D))
+        if fresh:
+            rng = np.random.default_rng(20_000 + seed0 + i)
+            Xp = np.zeros((mmax, D)); Xp[:, B["Mr"]] = rng.standard_normal((mmax, len(B["Mr"]))) / np.sqrt(D)
+            yp = Xp @ bs + np.sqrt(sigma2 * V) * rng.standard_normal(mmax)
+        else:
+            assert mmax <= n; Xp, yp = Xr, yr
+        err = lambda b, X, y: ((X @ b - y) ** 2).sum() / (y ** 2).sum()
+        o = []
+        for a in afts:
+            m = int(round(a * D))
+            for s in ss:
+                b = _flow_limit(Xp[:m], yp[:m], th, s * c0, B["Mr"])
+                o.append([*tests(b), err(b, Xr, yr), err(b, Xf, yf), err(b, Xp[:m], yp[:m])])
+        out.append(o)
+    return np.array(out), np.array(refs)
