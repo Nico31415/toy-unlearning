@@ -1,0 +1,413 @@
+\documentclass[10pt]{article}
+\usepackage[a4paper,margin=2.2cm]{geometry}
+\usepackage{amsmath,amssymb,booktabs,enumitem}
+\usepackage[T1]{fontenc}\usepackage{lmodern}
+\setlength{\parindent}{0pt}\setlength{\parskip}{5pt}
+\newcommand{\bs}{\beta^\star}\newcommand{\E}{\mathbb E}\newcommand{\sk}{\sqrt k}
+\newcommand{\Rf}{R_{\mathrm{full}}}\newcommand{\Ff}{F_{\mathrm{full}}}\newcommand{\dSh}{d_{\mathrm{Sh}}}
+\newcommand{\step}[1]{\par\smallskip\textbf{Step #1.}\ }
+\newcommand{\why}[1]{\emph{Why:} #1}
+\title{The large-$d$ theory, step by step:\\ replica, cavity and dynamics}
+\author{}\date{28 November 2026}
+\begin{document}\maketitle
+
+This document derives the statistical-physics part of the project: how to compute every metric of training and unlearning exactly as $d\to\infty$. It assumes the model and the mechanism (Parts I--II of \texttt{unlearning\_full.pdf}) and uses the same notation. Every step is written out; nothing is left to ``standard arguments''.
+
+\textbf{The one picture.} Every result below has the same form. As $d\to\infty$, each coordinate $j$ of the trained model behaves as if it solved its own one-dimensional problem:
+\[
+\min_\beta\ \Big[\underbrace{q_k(\beta)-\theta_0\beta}_{\text{implicit bias}}+\underbrace{\tfrac a2(\beta-b\bs)^2}_{\text{pull of the data}}-\underbrace{\eta\,\beta}_{\text{random field}}\Big],
+\]
+where $\bs$ is the coordinate's teacher value, $a$ is a number and $\eta$ is a Gaussian. The data enter only through two numbers: the stiffness $a$ and the variance of $\eta$. Both are fixed self-consistently by the solution itself. Sections~\ref{sec:one}--\ref{sec:metrics} derive this with the replica method, for one stage, for blocks, and for unlearning on reused samples. Section~\ref{sec:cavity} derives the same equations a second way (cavity), which is more intuitive and extends to the dynamics in Section~\ref{sec:dyn}.
+
+\tableofcontents
+
+\section{What is used from before}\label{sec:before}
+\textbf{Network and potential.} $\beta=u^2-v^2$ entrywise, $k=16u^2v^2$. The potential and its derivatives:
+\[
+q_k(\beta)=\frac{\sk}4\Big[1-\sqrt{1+\tfrac{4\beta^2}k}+\tfrac{2\beta}{\sk}\operatorname{arcsinh}\tfrac{2\beta}{\sk}\Big],\qquad q_k'(\beta)=\tfrac12\operatorname{arcsinh}\tfrac{2\beta}{\sk},\qquad q_k''(\beta)=\frac1{\sqrt{4\beta^2+k}} .
+\]
+$q_k''>0$: the potential is strictly convex. The mirror variable is $\theta=q_k'(\beta)$.
+
+\textbf{Where a stage ends (Result 2).} A stage started at $\beta_0$ with scale $k$ that fits its samples exactly ends at
+\[
+\hat\beta=\arg\min_\beta\ \sum_j\big[q_k(\beta_j)-\theta_{0,j}\beta_j\big]\quad\text{subject to}\quad x_i^\top\beta=t_i\ \text{for every sample }i,\qquad\theta_0=q_k'(\beta_0).
+\]
+(This is $\arg\min D_{Q_k}(\beta,\beta_0)$ with the terms not depending on $\beta$ dropped.) At the end of the stage, with $\nu_i=2\int c_i(f_i-t_i)\,d\tau$ the gradient sample $i$ accumulated during it,
+\begin{equation}\label{kkt}
+q_k'(\hat\beta_j)-\theta_{0,j}=-\sum_iX_{ji}\,\nu_i .
+\end{equation}
+\textbf{Rescaling (Result 4).} After rescaling by $\kappa$, unlearning from $A$ minimises $\sum_j[q_{\kappa^2k}(\beta_j)-\theta_{A,j}\beta_j]$ with $\theta_A=q_k'(A)$.
+
+\textbf{Data.} Inputs have independent $\mathcal N(0,1/d)$ entries on the blocks their class sees and zeros elsewhere. Block $B$ holds a fraction $p_B$ of the $d$ coordinates. A group $g$ of samples has $\alpha_g d$ samples ($\alpha_g$ is samples per coordinate of the whole model, not of the blocks it sees) and targets $t_i=b_g\,x_i^\top\bs+\sigma_g\xi_i$, $\xi_i\sim\mathcal N(0,1)$. The teacher entries are i.i.d.: $\pm\rho^{-1/2}$ with probability $\rho/2$ each, $0$ otherwise, so $\E(\bs_j)^2=1$.
+
+\section{Toolbox}\label{sec:tools}
+Eight facts, each used several times.
+
+\textbf{T1 (sums of many small terms).} If $x$ has independent $\mathcal N(0,1/d)$ entries and $v$ is a fixed vector, $x^\top v$ is Gaussian with variance $\frac1d\sum_jv_j^2$. For several fixed vectors $v^1,\dots,v^m$, the numbers $x^\top v^r$ are jointly Gaussian with covariance $\frac1d\sum_jv^r_jv^{r'}_j$. And $\sum_jx_j^2h_j\to\frac1d\sum_jh_j$ (law of large numbers).
+
+\textbf{T2 (a special matrix).} $\mathcal O=\Delta I+q\mathbf 1\mathbf 1^\top$ ($m\times m$, $\mathbf 1$ the all-ones vector) has eigenvalue $\Delta+mq$ on $\mathbf 1$ and $\Delta$ on the $m-1$ directions orthogonal to it. So
+\[
+\det\mathcal O=\Delta^{m-1}(\Delta+mq),\qquad\mathcal O^{-1}=\frac1\Delta\Big[I-\frac q{\Delta+mq}\mathbf 1\mathbf 1^\top\Big],\qquad\mathbf 1^\top\mathcal O^{-1}\mathbf 1=\frac m{\Delta+mq}.
+\]
+
+\textbf{T3 (Gaussian density).} The density of $\mathcal N(0,\mathcal O)$ at a point $p\in\mathbb R^m$ is $(2\pi)^{-m/2}(\det\mathcal O)^{-1/2}\exp\{-\frac12p^\top\mathcal O^{-1}p\}$.
+
+\textbf{T4 (Schur complement).} For a symmetric block matrix, $\det\begin{pmatrix}P&C\\C^\top&S\end{pmatrix}=\det P\cdot\det(S-C^\top P^{-1}C)$. If $(g_1,g_2)$ is a Gaussian vector with this covariance, $S-C^\top P^{-1}C$ is the covariance of $g_2$ given $g_1$.
+
+\textbf{T5 (linearising a square).} For $z\sim\mathcal N(0,1)$ and $w\ge0$: $\exp\{\frac w2s^2\}=\E_z\exp\{\sqrt w\,zs\}$. For a Gaussian pair $(z_1,z_2)$ with covariance $W$: $\exp\{\frac12s^\top Ws\}=\E\exp\{z^\top s\}$. (The moment generating function of a Gaussian.)
+
+\textbf{T6 (derivative in a variance; Stein).} $\E[z\,h(z)]=\E h'(z)$ for $z\sim\mathcal N(0,1)$. Hence $\frac d{dw}\E\,h(\sqrt w\,z)=\E\big[h'(\sqrt wz)\frac z{2\sqrt w}\big]=\frac12\E\,h''(\sqrt wz)$.
+
+\textbf{T7 (Dirac delta as an integral).} $\delta(s)=\frac1{2\pi i}\int_{-i\infty}^{i\infty}e^{\hat s s}\,d\hat s$. It lets a constraint be written as an exponential, whose argument is linear in what it constrains.
+
+\textbf{T8 (Laplace's method).} For large $d$, $\int e^{d\,\Phi(o)}do$ is dominated by the stationary point $o^*$ of $\Phi$: $\frac1d\log\int e^{d\Phi}\to\Phi(o^*)$. And for small $T$, the weight $e^{-f(\beta)/T}$ concentrates at the minimiser $\beta^*$ of $f$; near it the weight is Gaussian with variance $T/f''(\beta^*)$.
+
+\section{One stage}\label{sec:one}
+\textbf{The problem.} One group of $\alpha d$ samples seeing all coordinates, targets $t_i=b\,x_i^\top\bs+\sigma\xi_i$, a start $\beta_0$ that does not depend on the data (so $\theta_0=q_k'(\beta_0)$ is just a number per coordinate). With $e=\beta-b\bs$ the error of $\beta$ relative to the target, the constraints are $x_i^\top e=\sigma\xi_i$. We want the distribution, across coordinates, of
+\[
+\hat\beta=\arg\min_\beta\sum_j\big[q_k(\beta_j)-\theta_{0,j}\beta_j\big]\quad\text{s.t.}\quad x_i^\top e=\sigma\xi_i\ \ \forall i .
+\]
+For pretraining, $\theta_0=0$ and $b=1$, and $\hat\beta=A$.
+
+\textbf{Result A.} Each coordinate of $\hat\beta$ is distributed as the solution of
+\begin{equation}\label{ch1}
+q_k'(\hat\beta)-\theta_0+a\,e=\eta,\qquad e=\hat\beta-b\bs,\qquad\eta\sim\mathcal N\Big(0,\ \frac{\alpha(q+\sigma^2)}{\chi^2}\Big),\qquad a=\frac\alpha\chi,
+\end{equation}
+with the two numbers $q,\chi$ fixed by
+\begin{equation}\label{fp1}
+q=\E e^2,\qquad\chi=\E\frac{\partial\hat\beta}{\partial\eta}=\E\frac1{q_k''(\hat\beta)+a}.
+\end{equation}
+The expectations are over $\eta$, $\bs$ and $\theta_0$. \eqref{ch1} is the stationarity condition of the one-dimensional problem of the introduction.
+
+\textbf{Reading.} $q$ is the mean squared error per coordinate; for pretraining it is the test error, since a fresh input $x$ gives $\E(x^\top A-x^\top\bs)^2=\frac1d\|A-\bs\|^2=q$ by T1. $\chi$ is how much a coordinate gives way when pushed. $a$ is how firmly the samples hold the coordinate at its target. $\eta$ is the push a coordinate receives from the samples, which do not fit it perfectly.
+
+The derivation turns the minimisation into an average we can compute (Steps 1--2), averages over the data (Step 3), reduces $d$ coordinates to one (Steps 4--9), and takes the zero-temperature limit (Steps 10--11).
+
+\step1 \emph{Turn the minimiser into a probability distribution.} For a temperature $T>0$ define the weight on $\beta\in\mathbb R^d$
+\[
+\frac1Z\exp\Big\{-\frac1T\sum_j\big[q_k(\beta_j)-\theta_{0,j}\beta_j\big]\Big\}\prod_i\delta\big(x_i^\top e-\sigma\xi_i\big),\qquad Z=\int d\beta\,(\text{same}).
+\]
+The deltas restrict $\beta$ to the solutions of the constraints. \why{by T8, as $T\to0$ this weight concentrates on $\hat\beta$; for $T>0$ it is a smooth object we can average.} Every property of $\hat\beta$ we need can be read off $\E\log Z$ (expectation over the data $X,\xi$ and over $\bs,\theta_0$). \why{$\log Z$ is a sum of $d$ comparable contributions, so $\frac1d\log Z$ concentrates around its mean (it ``self-averages''); $Z$ itself does not, being dominated by rare data.}
+
+\step2 \emph{Replica trick.} $\log Z=\lim_{m\to0}\frac{Z^m-1}m$, so $\E\log Z=\lim_{m\to0}\frac{\E Z^m-1}m$. For a positive integer $m$, $Z^m$ is an integral over $m$ independent copies (\emph{replicas}) $\beta^1,\dots,\beta^m$ of the system, all seeing the \emph{same} data. Write $e^r=\beta^r-b\bs$. \why{$\E Z^m$ can be computed because the data now appear inside one integral, where they can be averaged; the result is then continued to $m\to0$.}
+
+\step3 \emph{Average over the inputs.} Fix the replicas. Sample $i$ enters only through $\prod_r\delta(x_i^\top e^r-\sigma\xi_i)$. By T1 the vector $(x_i^\top e^1,\dots,x_i^\top e^m)$ is Gaussian with mean $0$ and covariance
+\[
+\mathcal O_{rr'}=\frac1d\sum_je^r_je^{r'}_j\qquad(\text{the \emph{overlap} of replicas $r$ and $r'$}).
+\]
+The expectation of a product of deltas of a Gaussian vector is its density at the point where all deltas fire: $\E_{x_i}\prod_r\delta(x_i^\top e^r-\sigma\xi_i)=\mathcal N(\sigma\xi_i\mathbf 1;0,\mathcal O)$, the density of $\mathcal N(0,\mathcal O)$ at $\sigma\xi_i\mathbf 1$. The $\alpha d$ samples are independent and identical, so
+\[
+\E Z^m=\E\int\prod_rd\beta^r\ \exp\Big\{-\frac1T\sum_{r,j}\big[q_k(\beta^r_j)-\theta_{0,j}\beta^r_j\big]\Big\}\ \Big[\E_\xi\,\mathcal N(\sigma\xi\mathbf 1;0,\mathcal O)\Big]^{\alpha d}.
+\]
+\why{this is the key simplification: the $\alpha d\times d$ random matrix $X$ has disappeared, and the replicas interact only through the $m\times m$ matrix $\mathcal O$.}
+
+\step4 \emph{Decouple the coordinates.} $\mathcal O$ couples all coordinates. Make it an integration variable: insert $1=\int d\mathcal O_{rr'}\,\delta\big(d\,\mathcal O_{rr'}-\sum_je^r_je^{r'}_j\big)$ for each pair $r\le r'$, and write each delta by T7 with a conjugate variable $\hat{\mathcal O}_{rr'}$ (the factor $\frac12$ is a convention, constants dropped):
+\[
+\delta\Big(d\,\mathcal O_{rr'}-\sum_je^r_je^{r'}_j\Big)\propto\int d\hat{\mathcal O}_{rr'}\exp\Big\{\tfrac12\hat{\mathcal O}_{rr'}\Big(d\,\mathcal O_{rr'}-\sum_je^r_je^{r'}_j\Big)\Big\}.
+\]
+Now the exponent is a sum over coordinates $j$ of terms each involving only $\beta^1_j,\dots,\beta^m_j$, so the integral over $\beta$ is a product of $d$ identical one-coordinate integrals (identical in law: each has its own $\bs_j,\theta_{0,j}$). Using $\prod_j\E[\cdot]=\exp\{d\,\E\log[\cdot]\}$ for i.i.d. coordinates:
+\[
+\E Z^m=\int d\mathcal O\,d\hat{\mathcal O}\ \exp\{d\,\Phi_m(\mathcal O,\hat{\mathcal O})\},
+\]
+\[
+\begin{aligned}\Phi_m=\ &\underbrace{\tfrac12\sum_{rr'}\hat{\mathcal O}_{rr'}\mathcal O_{rr'}}_{\text{(i)}}+\underbrace{\alpha\log\E_\xi\mathcal N(\sigma\xi\mathbf 1;0,\mathcal O)}_{\text{(iii): one sample}}\\&+\underbrace{\E\log\int\prod_rd\beta^r\exp\Big\{-\frac1T\sum_r\big[q_k(\beta^r)-\theta_0\beta^r\big]-\tfrac12\sum_{rr'}\hat{\mathcal O}_{rr'}e^re^{r'}\Big\}}_{\text{(ii): one coordinate, $m$ replicas}}.\end{aligned}
+\]
+\why{(ii) is the one-dimensional problem of the introduction in the making; (iii) is all that remains of the data.} By T8, for large $d$ the integral is given by the stationary point of $\Phi_m$.
+
+\step5 \emph{Replica-symmetric ansatz.} Assume the stationary point treats all replicas alike:
+\[
+\mathcal O_{rr}=q+\Delta,\quad\mathcal O_{rr'}=q\ (r\neq r');\qquad\hat{\mathcal O}_{rr}=\hat a-\hat w,\quad\hat{\mathcal O}_{rr'}=-\hat w\ (r\neq r').
+\]
+$q$ is the overlap of two \emph{different} replicas: the part of $e$ that is the same in all of them. $\Delta$ is the extra overlap of a replica with itself: its thermal spread. $\hat a,\hat w$ are the conjugates (named for what they become). \why{the objective is strictly convex and the constraints are linear, so at $T\to0$ every replica sits at the same unique minimiser; symmetric replicas are then the correct ansatz, not an approximation.} Steps 6--8 evaluate (i)--(iii) to first order in $m$, which is all $\E\log Z$ needs.
+
+\step6 \emph{Term (i).} $\sum_{rr'}\hat{\mathcal O}_{rr'}\mathcal O_{rr'}=m(\hat a-\hat w)(q+\Delta)-m(m-1)\hat wq=m\big[\hat a(q+\Delta)-\hat w\Delta\big]-m^2\hat wq$. To first order: (i) $=\frac m2\big[\hat a(q+\Delta)-\hat w\Delta\big]$.
+
+\step7 \emph{Term (ii).} With the ansatz, $-\frac12\sum_{rr'}\hat{\mathcal O}_{rr'}e^re^{r'}=-\frac{\hat a}2\sum_r(e^r)^2+\frac{\hat w}2\big(\sum_re^r\big)^2$. The square couples the replicas; remove it with T5: $\exp\{\frac{\hat w}2(\sum_re^r)^2\}=\E_z\exp\{\sqrt{\hat w}\,z\sum_re^r\}$, $z\sim\mathcal N(0,1)$. Given $z$, the replicas are independent and identical:
+\[
+\text{(ii)}=\E\log\E_z\big[I(z)\big]^m,\qquad I(z)=\int d\beta\,\exp\Big\{-\frac1T\big[q_k(\beta)-\theta_0\beta\big]-\frac{\hat a}2e^2+\sqrt{\hat w}\,z\,e\Big\}.
+\]
+To first order in $m$, $\E_z[I^m]=\E_ze^{m\log I}\approx1+m\E_z\log I$, so (ii) $=m\,\E\log I(z)$, the expectation now also over $z$.
+
+\step8 \emph{Term (iii).} By T3 with $p=\sigma\xi\mathbf 1$ and T2,
+\[
+\log\mathcal N(\sigma\xi\mathbf 1;0,\mathcal O)=-\tfrac m2\log2\pi-\tfrac{m-1}2\log\Delta-\tfrac12\log(\Delta+mq)-\frac{\sigma^2\xi^2}2\cdot\frac m{\Delta+mq}.
+\]
+With $\log(\Delta+mq)=\log\Delta+\frac{mq}\Delta+O(m^2)$, to first order this is $-\frac m2\big[\log(2\pi\Delta)+\frac{q+\sigma^2\xi^2}\Delta\big]$. Then $\log\E_\xi e^{m(\cdot)}\approx m\E_\xi(\cdot)$ and $\E\xi^2=1$: (iii) $=-\frac{\alpha m}2\big[\log(2\pi\Delta)+\frac{q+\sigma^2}\Delta\big]$.
+
+\step9 \emph{The function to make stationary.} Dividing by $m$, $\frac1{md}\log\E Z^m\to\Phi$ with
+\[
+\Phi(q,\Delta,\hat a,\hat w)=\tfrac12\big[\hat a(q+\Delta)-\hat w\Delta\big]+\E\log I(z)-\frac\alpha2\Big[\log(2\pi\Delta)+\frac{q+\sigma^2}\Delta\Big].
+\]
+Four numbers instead of $d$ coordinates.
+
+\step{10} \emph{Stationarity.} Write $\langle\cdot\rangle$ for the average over $\beta$ under the weight inside $I(z)$.
+\begin{itemize}[nosep,leftmargin=1.2em]
+\item $\partial_q\Phi=\frac{\hat a}2-\frac\alpha{2\Delta}=0$: $\hat a=\alpha/\Delta$.
+\item $\partial_\Delta\Phi=\frac{\hat a-\hat w}2-\frac\alpha{2\Delta}+\frac{\alpha(q+\sigma^2)}{2\Delta^2}=0$, and with the previous line: $\hat w=\alpha(q+\sigma^2)/\Delta^2$.
+\item $\partial_{\hat a}\Phi=\frac12(q+\Delta)-\frac12\E\langle e^2\rangle=0$: $q+\Delta=\E\langle e^2\rangle$. (Differentiating $\log I$ in $\hat a$ brings down $-\frac12e^2$.)
+\item $\partial_{\hat w}\Phi=-\frac\Delta2+\partial_{\hat w}\E\log I=0$. $\log I$ depends on $\hat w$ only through $s=\sqrt{\hat w}z$, the coefficient of $e$; by T6 its derivative is $\frac12\E\,\partial_s^2\log I$, and $\partial_s^2\log I=\langle e^2\rangle-\langle e\rangle^2$ (the second derivative of a log-partition function in a source is the variance). So $\Delta=\E\big[\langle e^2\rangle-\langle e\rangle^2\big]$, and with the previous line $q=\E\langle e\rangle^2$.
+\end{itemize}
+So $q$ is the mean squared \emph{average} error and $\Delta$ the mean thermal variance, as their names said.
+
+\step{11} \emph{Zero temperature.} As $T\to0$ the weight concentrates and its variance vanishes in proportion to $T$ (T8). Write $\Delta=\chi T$. Then $\hat a=\frac a T$ with $a=\frac\alpha\chi$, and $\hat w=\frac{\alpha(q+\sigma^2)}{\chi^2T^2}$, so $\sqrt{\hat w}\,z=\frac\eta T$ with $\eta=\frac{\sqrt{\alpha(q+\sigma^2)}}\chi z\sim\mathcal N\big(0,\frac{\alpha(q+\sigma^2)}{\chi^2}\big)$. The weight in $I(z)$ becomes
+\[
+\exp\Big\{-\frac1T\Big[q_k(\beta)-\theta_0\beta+\frac a2e^2-\eta\,e\Big]\Big\}.
+\]
+By T8 it concentrates at the minimiser of the bracket, whose stationarity condition is \eqref{ch1}. Its variance is $T/(q_k''+a)$, so $\Delta=\chi T$ requires $\chi=\E\,1/(q_k''(\hat\beta)+a)$. Differentiating \eqref{ch1} in $\eta$ gives $(q_k''+a)\,\partial\hat\beta/\partial\eta=1$, so this is also $\E\,\partial\hat\beta/\partial\eta$. And $q=\E\langle e\rangle^2=\E(\hat\beta-b\bs)^2$. This is Result A.
+
+\subsection*{Example: the lazy limit}
+If all $|\beta|\ll\sk$, $q_k(\beta)\approx\beta^2/2\sk$ (Result 3), so $q_k''=c$ with $c=1/\sk$. Take pretraining, no noise: $cA+a(A-\bs)=\eta$. Then $\chi=1/(c+a)$ and $a=\alpha/\chi=\alpha(c+a)$, so $a=\frac{\alpha c}{1-\alpha}$ and $c+a=\frac c{1-\alpha}$ (this needs $\alpha<1$: fewer samples than coordinates). The error is $e=\frac{\eta-c\bs}{c+a}$, so
+\[
+q=\frac{\operatorname{Var}\eta+c^2\E(\bs)^2}{(c+a)^2}=\alpha q+(1-\alpha)^2\E(\bs)^2\quad\Longrightarrow\quad q=(1-\alpha)\,\E(\bs)^2,
+\]
+using $\operatorname{Var}\eta=\alpha q/\chi^2=\alpha q(c+a)^2$. This is the known answer: in the lazy regime the model is the minimum-$\ell_2$ interpolator, the projection of $\bs$ onto the span of the $\alpha d$ inputs, which misses a fraction $1-\alpha$ of $\|\bs\|^2$. It does not depend on $k$, as it should.
+
+\subsection*{How the equations are solved}
+Draw many standard normals $z$ and teacher values $\bs$. Guess $(q,\chi)$. For each draw, set $\eta=\sqrt{\alpha(q+\sigma^2)}\,z/\chi$ and solve the scalar equation \eqref{ch1} for $\hat\beta$ (Newton's method; the left side is increasing in $\hat\beta$). Recompute $q$ and $\chi$ as averages over the draws. Repeat, with damping, until they stop changing.
+
+\subsection*{Variant: weight decay kept on}
+With weight decay on during the stage, the end point is $\arg\min_\beta\frac12\sum_i(f_i-t_i)^2+2\lambda\|\beta\|_1$ (Result 5): a penalty instead of exact constraints. The changes:
+\step{1'} Weight $\exp\{-\frac1T[\frac12\sum_i(x_i^\top e-\sigma\xi_i)^2+2\lambda\sum_j|\beta_j|]\}$, no deltas.
+\step{3'} Sample $i$ now contributes $\E_P\exp\{-\frac1{2T}\sum_r(P_r-\sigma\xi)^2\}$ with $P\sim\mathcal N(0,\mathcal O)$ (T1). This Gaussian integral equals $\det(I+\mathcal O/T)^{-1/2}\exp\{-\frac{\sigma^2\xi^2}{2T}\mathbf 1^\top(I+\mathcal O/T)^{-1}\mathbf 1\}$. Write $I+\mathcal O/T=\frac1T\big[(T+\Delta)I+q\mathbf 1\mathbf 1^\top\big]$ and apply T2 with $\Delta$ replaced by $T+\Delta$: to first order in $m$ the logarithm is $-\frac m2\big[\log(1+\frac\Delta T)+\frac{q+\sigma^2\xi^2}{T+\Delta}\big]$.
+\step{10'} Stationarity in $q$ and $\Delta$: $\hat a=\frac\alpha{T+\Delta}$, $\hat w=\frac{\alpha(q+\sigma^2)}{(T+\Delta)^2}$.
+\step{11'} With $\Delta=\chi T$: $a=\frac\alpha{1+\chi}$, $\operatorname{Var}\eta=\frac{\alpha(q+\sigma^2)}{(1+\chi)^2}$, and the one-coordinate problem $\min_\beta[2\lambda|\beta|+\frac a2e^2-\eta e]$ is solved by soft thresholding:
+\[
+\hat\beta=\operatorname{soft}\Big(b\bs+\frac\eta a,\ \frac{2\lambda}a\Big),\qquad\operatorname{soft}(s,h)=\operatorname{sign}(s)\max(|s|-h,0),\qquad\chi=\frac1a\Pr(\hat\beta\neq0).
+\]
+The only difference from Result A: $\chi$ is replaced by $1+\chi$ in $a$ and $\operatorname{Var}\eta$, because a misfit is now allowed and absorbs part of the push.
+
+\section{Blocks and groups}\label{sec:blocks}
+Now several groups $g$; group $g$ has $\alpha_gd$ samples, sees only some blocks, and has targets $t_i=b_gx_i^\top\bs+\sigma_g\xi_i$. Write $e_g=\beta-b_g\bs$, and $\E_g=\sum_{B\text{ seen by }g}p_B\E_B$ for the average over the coordinates $g$ sees ($\E_B$ is the average over one coordinate of block $B$). In our data the groups are parts of $\Rf$ (seeing $d_R,\dSh$) and of $\Ff$ (seeing $\dSh,d_F$).
+
+\textbf{Result B.} A coordinate of block $B$ obeys
+\begin{equation}\label{chB}
+q_k'(\hat\beta)-\theta_0+\sum_{g\ni B}a_g\,e_g=\eta,\qquad\operatorname{Var}\eta=\sum_{g\ni B}\frac{\alpha_g(q_g+\sigma_g^2)}{\chi_g^2},\qquad a_g=\frac{\alpha_g}{\chi_g},\quad q_g=\E_ge_g^2,\quad\chi_g=\E_g\frac{\partial\hat\beta}{\partial\eta},
+\end{equation}
+where $g\ni B$ means the groups that see block $B$. Each group pulls the coordinates it sees towards its own target and adds its own independent push.
+
+\step1 \emph{Inputs} (as Step 3). A sample of group $g$ is zero outside the blocks $g$ sees, so by T1 the covariance of $x_i^\top e_g^r$ is $\mathcal O^g_{rr'}=\frac1d\sum_{j\text{ seen by }g}e^r_{g,j}e^{r'}_{g,j}$. One overlap matrix per group; the sample factor is $\prod_g[\E_\xi\mathcal N(\sigma_g\xi\mathbf 1;0,\mathcal O^g)]^{\alpha_gd}$.
+\step2 \emph{Decoupling} (as Step 4). One conjugate $\hat{\mathcal O}^g$ per group. A coordinate of block $B$ appears in $\mathcal O^g$ for every $g\ni B$, so its exponent carries $-\frac12\sum_{g\ni B}\sum_{rr'}\hat{\mathcal O}^g_{rr'}e^r_ge^{r'}_g$. The coordinates now fall into blocks of identical law, so term (ii) becomes $\sum_Bp_B\,\E_B\log(\text{one-coordinate integral of block }B)$.
+\step3 \emph{Ansatz} (Steps 5--8), separately for each group: $(q_g,\Delta_g,\hat a_g,\hat w_g)$ and an independent $z_g$ per group. Then
+\[
+\begin{aligned}\Phi=\ &\sum_g\Big\{\tfrac12\big[\hat a_g(q_g+\Delta_g)-\hat w_g\Delta_g\big]-\frac{\alpha_g}2\Big[\log(2\pi\Delta_g)+\frac{q_g+\sigma_g^2}{\Delta_g}\Big]\Big\}\\&+\sum_Bp_B\,\E_B\log\!\int\!d\beta\,e^{-\frac1T[q_k(\beta)-\theta_0\beta]-\sum_{g\ni B}\big(\frac{\hat a_g}2e_g^2-\sqrt{\hat w_g}z_ge_g\big)} .\end{aligned}
+\]
+\step4 \emph{Stationarity} (Step 10). In $q_g,\Delta_g$: $\hat a_g=\alpha_g/\Delta_g$ and $\hat w_g=\alpha_g(q_g+\sigma_g^2)/\Delta_g^2$, as before. In $\hat a_g,\hat w_g$: $q_g+\Delta_g=\E_g\langle e_g^2\rangle$ and $\Delta_g=\E_g[\langle e_g^2\rangle-\langle e_g\rangle^2]$. The weights $p_B$ appear because $\hat a_g$ multiplies $e_g^2$ only in the blocks $g$ sees, each a fraction $p_B$ of the coordinates.
+\step5 \emph{Zero temperature} (Step 11). $\Delta_g=\chi_gT$, $\hat a_g=a_g/T$, and the pushes add: $\eta=T\sum_{g\ni B}\sqrt{\hat w_g}z_g$, a Gaussian whose variance is the sum of the groups' variances. The minimiser of $q_k(\beta)-\theta_0\beta+\sum_{g\ni B}\frac{a_g}2e_g^2-\eta\beta$ satisfies \eqref{chB}.
+
+\section{Unlearning on samples used in pretraining}\label{sec:two}
+Result A needs a start $\beta_0$ that does not depend on the data. Unlearning starts at $A$, which was fitted to the very samples unlearning reuses: $A$ and $X$ are dependent, and Step 3 fails. The fix is to replicate both stages.
+
+\textbf{Setting.} One block, one group for clarity, no noise. Pretraining on $\alpha d$ samples with targets $x_i^\top\bs$ gives $A$, with error $e_A=A-\bs$. Rescaling by $\kappa$. Unlearning on $\alpha_Fd$ \emph{of the same samples} with targets $b\,x_i^\top\bs$ gives $U$, with error $e_U=U-b\bs$. By Section~\ref{sec:before}, $U$ minimises $\sum_j[q_{\kappa^2k}(\beta_j)-\theta_{A,j}\beta_j]$ subject to $x_i^\top e_U=0$, with $\theta_A=q_k'(A)$.
+
+\textbf{Result C.} One coordinate obeys
+\begin{align}
+\text{pretraining:}&\quad q_k'(A)+a_A\,e_A=\eta_A,\label{s1}\\
+\text{unlearning:}&\quad q_{\kappa^2k}'(U)-q_k'(A)+a_U\,(e_U-\omega e_A)=\eta_U,\label{s2}
+\end{align}
+with $(\eta_A,\eta_U)$ jointly Gaussian,
+\[
+a_A=\frac\alpha{\chi_A},\quad\operatorname{Var}\eta_A=\frac{\alpha\E e_A^2}{\chi_A^2},\qquad a_U=\frac{\alpha_F}{\chi_U},
+\]
+\[
+\operatorname{Var}\eta_U=\frac{\alpha_F\E(e_U-\omega e_A)^2}{\chi_U^2},\quad\operatorname{Cov}(\eta_A,\eta_U)=\frac{\alpha_F\E[e_A(e_U-\omega e_A)]}{\chi_A\chi_U},
+\]
+\[
+\chi_A=\E\frac{\partial A}{\partial\eta_A},\qquad\chi_U=\E\frac{\partial U}{\partial\eta_U},\qquad\omega=\frac1{\chi_A}\E\frac{dU}{d\eta_A},\qquad\frac{dU}{d\eta_A}=\frac{q_k''(A)+a_U\omega}{q_{\kappa^2k}''(U)+a_U}\cdot\frac1{q_k''(A)+a_A}.
+\]
+\textbf{Reading.} \eqref{s1} is Result A for pretraining. \eqref{s2} differs from Result A with $\theta_0=\theta_A$ in one place: the misfit pulling on the coordinate is $e_U-\omega e_A$, not $e_U$. A reused sample was already fitted by $A$; part of $A$'s error, a fraction $\omega$, is still present in $U$ and is already ``explained'' by that sample. $\omega$ (the \emph{reuse factor}) measures how much of a change of $A$ survives into $U$. For fresh samples, $\omega=0$ and the fields are independent: Result A with $\theta_0=\theta_A$.
+
+\step1 \emph{What to average.} We need $\E\log Z_U$, where $Z_U$ is the unlearning partition function (temperature $T_U$) started from $A$, and $A$ is drawn from the pretraining weight $w_A(\beta)/Z_A$ (temperature $T_A$) on the same data:
+\[
+\E_{\rm data}\int dA\,\frac{w_A(A)}{Z_A}\log Z_U(A).
+\]
+Two problems: $1/Z_A$ and $\log Z_U$. Use $\frac1{Z_A}=\lim_{m_A\to0}Z_A^{m_A-1}$ and $\log Z_U=\lim_{m_U\to0}\frac{Z_U^{m_U}-1}{m_U}$. For integers, $w_A(A)Z_A^{m_A-1}$ is an integral over $m_A$ pretraining replicas $A^1,\dots,A^{m_A}$, the first of which is the $A$ unlearning starts from; $Z_U^{m_U}$ is an integral over $m_U$ unlearning replicas $U^1,\dots,U^{m_U}$, all started from $A^1$. Errors: $e_A^r=A^r-\bs$, $e_U^s=U^s-b\bs$.
+
+\step2 \emph{Inputs.} A sample used in both stages imposes $x^\top e_A^r=0$ for every $r$ and $x^\top e_U^s=0$ for every $s$. By T1 these $m_A+m_U$ numbers are jointly Gaussian with covariance
+\[
+\mathcal O=\begin{pmatrix}\mathcal O_A&C\\C^\top&\mathcal O_U\end{pmatrix},\qquad(\mathcal O_A)_{rr'}=\tfrac1d\textstyle\sum_je^r_{A,j}e^{r'}_{A,j},\quad(\mathcal O_U)_{ss'}=\tfrac1d\sum_je^s_{U,j}e^{s'}_{U,j},\quad C_{rs}=\tfrac1d\sum_je^r_{A,j}e^s_{U,j},
+\]
+and the sample contributes the density of $\mathcal N(0,\mathcal O)$ at $0$, $\propto(\det\mathcal O)^{-1/2}$ (T3). A sample used only in pretraining contributes $\propto(\det\mathcal O_A)^{-1/2}$.
+
+\step3 \emph{Ansatz.} $\mathcal O_A$ and $\mathcal O_U$ are replica symmetric, with $(q_A,\Delta_A)$ and $(q_U,\Delta_U)$. For the cross overlaps one replica is special:
+\[
+C_{rs}=q_{AU}\ (r\neq1),\qquad C_{1s}=q_{AU}+\Delta_{AU}.
+\]
+\why{every unlearning replica started from $A^1$, so it shares $A^1$'s thermal fluctuation; $\Delta_{AU}$ is that shared part.}
+
+\step4 \emph{The determinant.} By T4, $\det\mathcal O=\det\mathcal O_A\cdot\det(\mathcal O_U-C^\top\mathcal O_A^{-1}C)$. Every column of $C$ is the same vector $\mathbf k=q_{AU}\mathbf 1+\Delta_{AU}\mathbf e_1$ ($\mathbf e_1$ the first unit vector), so $C^\top\mathcal O_A^{-1}C=K\mathbf 1\mathbf 1^\top$ with $K=\mathbf k^\top\mathcal O_A^{-1}\mathbf k$. Using T2 for $\mathcal O_A^{-1}$, $\mathbf k^\top\mathbf k=m_Aq_{AU}^2+2q_{AU}\Delta_{AU}+\Delta_{AU}^2$ and $\mathbf 1^\top\mathbf k=m_Aq_{AU}+\Delta_{AU}$, and letting $m_A\to0$:
+\[
+K=\frac1{\Delta_A}\Big[2q_{AU}\Delta_{AU}+\Delta_{AU}^2-\frac{q_A}{\Delta_A}\Delta_{AU}^2\Big].
+\]
+So $\mathcal O_U-K\mathbf 1\mathbf 1^\top$ is replica symmetric with $q_U$ replaced by $q_U-K$. By T4, $q_U-K$ is the variance of $x^\top e_U$ given $x^\top e_A^r=0$ for all $r$: \emph{what is left to fit after pretraining already fitted the sample.} By Step 8 of Section~\ref{sec:one}, the part of $\log\mathcal N(0;0,\mathcal O)$ proportional to $m_U$ is $-\frac{m_U}2\big[\log(2\pi\Delta_U)+\frac{q_U-K}{\Delta_U}\big]$. The factor $\det\mathcal O_A$ does not involve unlearning; as $m_U\to0$ it gives back pretraining alone, which obeys Result A: equation \eqref{s1}.
+
+\step5 \emph{Conjugates.} As in Step 4 of Section~\ref{sec:one}: $\hat a_U,\hat w_U$ for $\mathcal O_U$. For the cross overlaps (each pair $(r,s)$ once, no $\frac12$): conjugate $-\hat w_{AU}$ for every pair, plus $\hat a_{AU}$ for the pairs with $r=1$. Term (i) becomes
+\[
+\tfrac{m_U}2\big[\hat a_U(q_U+\Delta_U)-\hat w_U\Delta_U\big]+\sum_{r,s}\big(\hat a_{AU}\mathbf 1_{r=1}-\hat w_{AU}\big)C_{rs}
+\]
+\[
+\xrightarrow{m_A\to0}\ m_U\Big\{\tfrac12\big[\hat a_U(q_U+\Delta_U)-\hat w_U\Delta_U\big]+\hat a_{AU}(q_{AU}+\Delta_{AU})-\hat w_{AU}\Delta_{AU}\Big\},
+\]
+using $\sum_{r,s}C_{rs}=m_U(m_Aq_{AU}+\Delta_{AU})$ and $\sum_sC_{1s}=m_U(q_{AU}+\Delta_{AU})$.
+
+\step6 \emph{One coordinate.} The conjugates multiply products of errors; one coordinate's exponent contains
+\[
+-\tfrac{\hat a_A}2\sum_r(e_A^r)^2-\tfrac{\hat a_U}2\sum_s(e_U^s)^2-\hat a_{AU}\,e_A^1\sum_se_U^s+\Big[\tfrac{\hat w_A}2\Big(\sum_re_A^r\Big)^2+\hat w_{AU}\Big(\sum_re_A^r\Big)\Big(\sum_se_U^s\Big)+\tfrac{\hat w_U}2\Big(\sum_se_U^s\Big)^2\Big].
+\]
+The bracket is a quadratic form in the two sums; by T5 it equals $\log\E\exp\{z_A\sum_re_A^r+z_U\sum_se_U^s\}$ for a Gaussian pair $(z_A,z_U)$ with covariance $\begin{pmatrix}\hat w_A&\hat w_{AU}\\\hat w_{AU}&\hat w_U\end{pmatrix}$. Given $(z_A,z_U)$ the replicas factorise:
+\[
+\underbrace{\Big[\int\!d\beta\,e^{-\frac{q_k(\beta)}{T_A}-\frac{\hat a_A}2e_A^2+z_Ae_A}\Big]^{m_A-1}}_{\to\,1/(\text{pretraining integral})}\!\int\!dA\,e^{-\frac{q_k(A)}{T_A}-\frac{\hat a_A}2e_A^2+z_Ae_A}\ \Big[\underbrace{\int\!dU\,e^{-\frac1{T_U}[q_{\kappa^2k}(U)-\theta_AU]-\frac{\hat a_U}2e_U^2-\hat a_{AU}e_Ae_U+z_Ue_U}}_{Z_U^{\rm coord}(A)}\Big]^{m_U}.
+\]
+As $m_A\to0$ the first factor normalises the integral over $A$: $A$ is a draw from the one-coordinate pretraining weight at field $z_A$. To first order in $m_U$ the term is $m_U\,\E\langle\log Z_U^{\rm coord}(A)\rangle$, with $\langle\cdot\rangle$ over that draw of $A$.
+
+\step7 \emph{The function to make stationary} (coefficient of $m_U$):
+\[
+\Phi_U=\tfrac12\big[\hat a_U(q_U+\Delta_U)-\hat w_U\Delta_U\big]+\hat a_{AU}(q_{AU}+\Delta_{AU})-\hat w_{AU}\Delta_{AU}+\E\big\langle\log Z_U^{\rm coord}\big\rangle-\frac{\alpha_F}2\Big[\log(2\pi\Delta_U)+\frac{q_U-K}{\Delta_U}\Big].
+\]
+\step8 \emph{Stationarity in the overlaps.} With $\partial K/\partial q_{AU}=2\Delta_{AU}/\Delta_A$ and $\partial K/\partial\Delta_{AU}=\frac2{\Delta_A}\big[q_{AU}+\Delta_{AU}-\frac{q_A}{\Delta_A}\Delta_{AU}\big]$:
+\begin{itemize}[nosep,leftmargin=1.2em]
+\item $\partial_{q_U}$: $\hat a_U=\alpha_F/\Delta_U$. \quad $\partial_{\Delta_U}$: $\hat w_U=\alpha_F(q_U-K)/\Delta_U^2$.
+\item $\partial_{q_{AU}}$: $\hat a_{AU}+\frac{\alpha_F}{2\Delta_U}\frac{\partial K}{\partial q_{AU}}=0$, so $\hat a_{AU}=-\frac{\alpha_F\Delta_{AU}}{\Delta_A\Delta_U}$.
+\item $\partial_{\Delta_{AU}}$: $\hat a_{AU}-\hat w_{AU}+\frac{\alpha_F}{2\Delta_U}\frac{\partial K}{\partial\Delta_{AU}}=0$, so $\hat w_{AU}=\frac{\alpha_F}{\Delta_A\Delta_U}\big[q_{AU}-\frac{q_A}{\Delta_A}\Delta_{AU}\big]$.
+\end{itemize}
+Stationarity in the conjugates (as Step 10 of Section~\ref{sec:one}): $q_U+\Delta_U=\E\langle e_U^2\rangle$, $\Delta_U=\E[\langle e_U^2\rangle-\langle e_U\rangle^2]$, $q_{AU}+\Delta_{AU}=\E\langle e_Ae_U\rangle$, $\Delta_{AU}=\E[\langle e_Ae_U\rangle-\langle e_A\rangle\langle e_U\rangle]$ (the last from T6 in two variables: the mixed derivative in $z_A,z_U$).
+
+\step9 \emph{Zero temperature.} $\Delta_A=\chi_AT_A$, $\Delta_U=\chi_UT_U$. $\Delta_{AU}$ is the thermal covariance of $A$ and $U$: $A$ fluctuates with variance $T_A/(q_k''(A)+a_A)$ (T8), and $U$ follows with slope $dU/dA$, so $\Delta_{AU}=T_A\,\E\frac{dU/dA}{q_k''(A)+a_A}=T_A\E\frac{dU}{d\eta_A}=\omega\chi_AT_A$, which defines $\omega$. Insert in $K$:
+\[
+K=2\omega q_{AU}+\omega^2\chi_AT_A-\omega^2q_A\ \xrightarrow{T_A\to0}\ 2\omega q_{AU}-\omega^2q_A,\qquad q_U-K=\E e_U^2-2\omega\E e_Ae_U+\omega^2\E e_A^2=\E(e_U-\omega e_A)^2.
+\]
+Then Step 8 gives
+\[
+\hat a_U=\frac{a_U}{T_U},\qquad\hat a_{AU}=-\frac{a_U\,\omega}{T_U},\qquad\hat w_U=\frac{\alpha_F\E(e_U-\omega e_A)^2}{\chi_U^2T_U^2},\qquad\hat w_{AU}=\frac{\alpha_F\E[e_A(e_U-\omega e_A)]}{\chi_A\chi_UT_AT_U},
+\]
+with $a_U=\alpha_F/\chi_U$. Write $z_A=\eta_A/T_A$, $z_U=\eta_U/T_U$: the covariances of $(\eta_A,\eta_U)$ are $T_A^2\hat w_A$, $T_U^2\hat w_U$, $T_AT_U\hat w_{AU}$, as in Result C. The unlearning weight of one coordinate is
+\[
+\exp\Big\{-\frac1{T_U}\Big[q_{\kappa^2k}(U)-\theta_AU+\frac{a_U}2e_U^2-a_U\omega\,e_Ae_U-\eta_Ue_U\Big]\Big\},
+\]
+whose minimiser satisfies \eqref{s2}.
+
+\step{10} \emph{The slope.} Differentiate \eqref{s2} at fixed $\eta_U$: $(q_{\kappa^2k}''(U)+a_U)\,dU=(q_k''(A)+a_U\omega)\,dA$; \eqref{s1} gives $dA=d\eta_A/(q_k''(A)+a_A)$. Multiply.
+
+\textbf{How these are solved.} As in Section~\ref{sec:one}, with a Gaussian pair $(\eta_A,\eta_U)$ per draw: solve \eqref{s1} for $A$, then \eqref{s2} for $U$, then update $\chi_A,\chi_U,\omega$ and the three second moments. Pretraining does not depend on unlearning and can be solved first.
+
+\textbf{Several groups and blocks.} Combine with Section~\ref{sec:blocks}. Each group $g$ used in unlearning has its own $b_g$, error $e_{U,g}=U-b_g\bs$, and reuse factor $\omega_g=\E_g[dU/d\eta_A]/\E_g[\partial A/\partial\eta_A]$ ($\omega_g=0$ for a fresh group). For a coordinate of block $B$,
+\[
+q_{\kappa^2k}'(U)-q_k'(A)+\sum_{g\ni B}\frac{\alpha_g}{\chi_{U,g}}\big(e_{U,g}-\omega_ge_A\big)=\eta_U,\qquad\operatorname{Var}\eta_U=\sum_{g\ni B}\frac{\alpha_g\E_g(e_{U,g}-\omega_ge_A)^2}{\chi_{U,g}^2},
+\]
+\[
+\operatorname{Cov}(\eta_A,\eta_U)=\sum_{g\ni B}\frac{\alpha_g\E_g[e_A(e_{U,g}-\omega_ge_A)]}{\chi_{A,g}\chi_{U,g}},
+\]
+where the sums run over the groups used in unlearning ($R$ with $b=1$; $F$ with its multiple $b$), $\chi_{A,g}=\E_g\partial A/\partial\eta_A$ and $\chi_{U,g}=\E_g\partial U/\partial\eta_U$.
+
+\section{The references and the metrics}\label{sec:metrics}
+\textbf{The references.} $A(D\setminus F)$ and $A(\Rf)$ are one stage from zero on fewer groups: Result B with $b=1$. To compute their distance to $U$ we also need their joint law with $U$ coordinate by coordinate.
+
+\textbf{Result D.} Two models $M,M'$ trained on overlapping data have correlated fields. For a coordinate of block $B$,
+\[
+\operatorname{Cov}(\eta_M,\eta_{M'})=\sum_{g\ni B\text{ used by both}}\frac{\alpha_g\,\E_g[\epsilon_M\epsilon_{M'}]}{\chi_{M,g}\chi_{M',g}},
+\]
+where $\epsilon_M$ is model $M$'s misfit on group $g$: $M-\bs$ for a stage from zero, $e_{U,g}-\omega_ge_A$ for $U$. Then all joint moments follow by solving each model's coordinate equation with these jointly Gaussian fields.
+
+\step1 Replicate both models ($m$ and $m'$ replicas). Neither started from the other, so no replica is special: the cross overlap is $q_{MM'}$ for every pair.
+\step2 A sample used by both contributes $\mathcal N(0;0,\mathcal O)$ with the block matrix of Step 2 of Section~\ref{sec:two}, but now every entry of $C$ is $q_{MM'}$, so $K=q_{MM'}^2\mathbf 1^\top\mathcal O_M^{-1}\mathbf 1=\frac{mq_{MM'}^2}{\Delta_M+mq_M}\approx\frac{mq_{MM'}^2}{\Delta_M}$ (T2).
+\step3 As in Step 4 of Section~\ref{sec:two}, the log-density is that of $\mathcal O_{M'}$ with $q_{M'}\to q_{M'}-K$; it gains $\frac{m'}2\frac K{\Delta_{M'}}=\frac{mm'}2\frac{q_{MM'}^2}{\Delta_M\Delta_{M'}}$ per shared sample.
+\step4 The conjugate of $q_{MM'}$ is the covariance $\hat w_{MM'}$ of the two linearising Gaussians (T5) and enters term (i) as $-mm'\hat w_{MM'}q_{MM'}$. Stationarity in $q_{MM'}$: $\hat w_{MM'}=\alpha_gq_{MM'}/(\Delta_M\Delta_{M'})$.
+\step5 Zero temperature: $\Delta_M=\chi_MT_M$ and $\eta_M=T_Mz_M$ give $\operatorname{Cov}(\eta_M,\eta_{M'})=\alpha_gq_{MM'}/(\chi_M\chi_{M'})$, with $q_{MM'}=\E[\epsilon_M\epsilon_{M'}]$. For $U$, Step 4 of Section~\ref{sec:two} replaces $e_U$ by $e_U-\omega e_A$. With blocks, sum over groups as in Result B.
+
+\textbf{The metrics.}
+\begin{itemize}[nosep,leftmargin=1.2em]
+\item \emph{Retain and forget error}: $\sum_Bp_B\E_B(U-\bs)^2$ over the blocks the class sees. \why{a fresh $x$ is independent of $U$; apply T1.}
+\item \emph{Error on $F$} after convergence: $(1-b)^2$ times the mean of $y^2$, since $f_i=b\,y_i$ exactly.
+\item \emph{Error on the kept forget samples} $\Ff\setminus F$: $\sum_{B\in\{\dSh,d_F\}}p_B\E_B\big[(U-\bs)-\omega(A-\bs)\big]^2$. \why{such a sample was fitted in pretraining ($x^\top e_A=0$) and not used in unlearning. Its error is $(x^\top(U-\bs))^2$, and $x^\top(U-\bs)$ is Gaussian with the conditional variance of Step 4 of Section~\ref{sec:two}, computed for $U-\bs$ instead of $e_U$.} This is where reuse shows up in a metric: the kept forget samples keep the part $\omega e_A$ of pretraining's fit.
+\item \emph{Distance to a reference}: $\sum_Bp_B\E_B(U-\beta_{\rm ref})^2$, from Result D.
+\end{itemize}
+
+\section{The same equations by the cavity method}\label{sec:cavity}
+The replica derivation is mechanical but opaque. The cavity method derives the same equations from one idea: \emph{add one more coordinate, or one more sample, to a system already solved without it, and track the first-order change.} Its assumptions: removing one row or column of $X$ changes everything else to first order only, and sums of many independent terms equal their means (T1).
+
+Take pretraining, one group, one block. At the end, by \eqref{kkt} with $\theta_0=0$, and the constraints,
+\begin{equation}\label{kkt2}
+q_k'(A_j)=-\sum_iX_{ji}\nu_i\quad\text{for each coordinate }j,\qquad\sum_jX_{ji}A_j=y_i\quad\text{for each sample }i .
+\end{equation}
+
+\textbf{Result A again.} One sample and one coordinate obey
+\[
+\zeta-\chi\,\nu=y,\qquad q_k'(A)+a\,e=\eta,\qquad a=\frac\alpha\chi,\qquad\operatorname{Var}\eta=\alpha\E\nu^2=\frac{\alpha(q+\sigma^2)}{\chi^2},
+\]
+where $\zeta$ is the prediction on the sample by the model trained without it, $\nu$ its accumulated gradient, and $e=A-\bs$.
+
+\step1 \emph{Add a sample} (index $0$) to a system solved without it, $A^{\setminus0}$. The new input is independent of $A^{\setminus0}$, so by T1 $\zeta=x_0^\top A^{\setminus0}$ is Gaussian, and $\zeta-y$ has variance $\frac1d\|A^{\setminus0}-\bs\|^2+\sigma^2=q+\sigma^2$. Once added, the sample accumulates a gradient $\nu_0$, which by \eqref{kkt2} shifts $q_k'(A_j)$ by $-X_{j0}\nu_0$ for every $j$. That is a shift of the push on coordinate $j$, so $A_j=A_j^{\setminus0}-\frac{\partial A_j}{\partial\eta_j}X_{j0}\nu_0$. The prediction on the new sample becomes
+\[
+\sum_jX_{j0}A_j=\zeta-\Big(\sum_jX_{j0}^2\frac{\partial A_j}{\partial\eta_j}\Big)\nu_0=\zeta-\chi\nu_0,\qquad\chi=\E\frac{\partial A}{\partial\eta}\quad(\text{T1}).
+\]
+It must equal $y$: $\nu_0=(\zeta-y)/\chi$. So a sample's accumulated gradient is its \emph{leave-one-out} error divided by $\chi$, and $\E\nu^2=(q+\sigma^2)/\chi^2$.
+
+\step2 \emph{Add a coordinate} (index $0$) to a system solved without it. For every sample $i$, the prediction gains $X_{0i}A_0$ and the label gains $X_{0i}\bs_0$, so the other coordinates must now fit $y_i-X_{0i}e_0$. By Step 1 a sample's gradient responds to its own label with slope $-1/\chi$, so $\nu_i=\nu_i^{\setminus0}+X_{0i}e_0/\chi$. Insert in \eqref{kkt2} for $j=0$:
+\[
+q_k'(A_0)=-\sum_iX_{0i}\nu_i^{\setminus0}-\frac1\chi\Big(\sum_iX_{0i}^2\Big)e_0=\eta_0-a\,e_0,
+\]
+with $\sum_iX_{0i}^2\to\alpha$ (there are $\alpha d$ samples, each $X_{0i}^2$ of mean $1/d$), $a=\alpha/\chi$, and $\eta_0=-\sum_iX_{0i}\nu_i^{\setminus0}$. The $\nu_i^{\setminus0}$ do not depend on the row $X_{0\cdot}$, so by T1 $\eta_0$ is Gaussian with variance $\frac1d\sum_i(\nu_i^{\setminus0})^2=\alpha\E\nu^2$.
+
+\step3 \emph{Close.} Differentiating $q_k'(A)+ae=\eta$ gives $\partial A/\partial\eta=1/(q_k''+a)$, so $\chi=\E1/(q_k''+a)$. This is Result A, with a meaning for every term: $\eta$ is the sum of the other samples' gradients projected on this coordinate; $a\,e$ is the reaction of those samples to this coordinate's own error.
+
+\textbf{Result C again.} For unlearning, \eqref{kkt} reads $q_{\kappa^2k}'(U_j)-q_k'(A_j)=-\sum_iX_{ji}\nu_{U,i}$, with $\nu_{U,i}$ the gradient accumulated in unlearning and $\nu_{A,i}$ that of pretraining.
+\step1 \emph{Add a sample} used in both stages. Its two gradients shift each coordinate's two pushes: $\eta_A$ by $-X_{j0}\nu_{A,0}$ and $\eta_U$ by $-X_{j0}\nu_{U,0}$. $U_j$ responds to both: to $\eta_A$ through $A$, with slope $dU/d\eta_A$, and to $\eta_U$ directly. Summing as in Step 1 above, its prediction at the end of unlearning is $\zeta_U-\omega\chi_A\nu_{A,0}-\chi_U\nu_{U,0}$, and this must equal $b\,y$. With $\nu_{A,0}=(\zeta_A-y)/\chi_A$:
+\[
+\nu_{U,0}=\frac{(\zeta_U-by)-\omega(\zeta_A-y)}{\chi_U},
+\]
+whose numerator has variance $\E(e_U-\omega e_A)^2$. \emph{This is where $e_U-\omega e_A$ comes from:} the unlearning gradient of a reused sample is its unlearning error minus the part of its pretraining error that $U$ still carries.
+\step2 \emph{Add a coordinate.} For sample $i$, $\zeta_U$ gains $X_{0i}U_0$, $\zeta_A$ gains $X_{0i}A_0$ and $y$ gains $X_{0i}\bs_0$, so $\nu_{U,i}$ gains $X_{0i}(e_{U,0}-\omega e_{A,0})/\chi_U$. Summing $-X_{0i}\nu_{U,i}$ over the $\alpha_Fd$ reused samples gives $\eta_U-a_U(e_U-\omega e_A)$ with $a_U=\alpha_F/\chi_U$: equation \eqref{s2}. The pushes $\eta_A=-\sum_iX_{0i}\nu^{\setminus0}_{A,i}$ and $\eta_U=-\sum_iX_{0i}\nu^{\setminus0}_{U,i}$ are built from the same $X_{0i}$ on the reused samples, so their covariance is $\alpha_F\E[\nu_A\nu_U]$: the formula of Result C.
+
+\section{Dynamics}\label{sec:dyn}
+The replica method gives only the end of a stage. The cavity steps apply equally at every time step of gradient descent, which gives trajectories. This is dynamical mean-field theory (DMFT); Nishiyama and Imaizumi (2025) derive the one-stage version for this network from zero, by a different route (path integrals), and prove it for a truncated network.
+
+\textbf{Setting.} Unlearning runs in steps $n=1,2,\dots$ of size $\gamma$ ($\tau=\gamma n$), with weight decay $\lambda$:
+\[
+u\leftarrow u(1-2\gamma G_n-4\gamma\lambda),\quad v\leftarrow v(1+2\gamma G_n-4\gamma\lambda),\qquad G_{n,j}=\sum_iX_{ji}\nu_{n,i},\quad\nu_{n,i}=c_i(f_{n,i}-t_i),
+\]
+with $f_{n,i}=x_i^\top\beta_n$ and $\nu_{n,i}$ sample $i$'s gradient at step $n$. The pretrained model is step $0$: $\beta_0=A$, $\nu_0$ is its accumulated gradient, and $G_0=-q_k'(A)$ by \eqref{kkt}.
+
+\textbf{Result E.} One sample and one coordinate obey, for $n\ge1$,
+\begin{equation}\label{dyn}
+f_n=\zeta_n+\sum_{n'<n}R_\beta(n,n')\,\nu_{n'},\qquad G_n=-\eta_n+\sum_{n'\le n}R_\nu(n,n')\,\beta_{n'}+\pi_n\,\bs,
+\end{equation}
+\[
+R_\beta(n,n')=\E\frac{\partial\beta_n}{\partial G_{n'}},\qquad R_\nu(n,n')=\sum_g\alpha_g\E\frac{\partial\nu_n}{\partial\zeta_{n'}},\qquad\pi_n=\sum_g\alpha_g\E\frac{\partial\nu_n}{\partial(x^\top\bs)},
+\]
+where $(x^\top\bs,\zeta_0,\zeta_1,\dots)$ is Gaussian with the covariances of $(\bs,\beta_0,\beta_1,\dots)$ over the coordinates the sample sees, $(\eta_0,\eta_1,\dots)$ is Gaussian with covariances $\sum_g\alpha_g\E\nu_n\nu_{n'}$, and the sums run over the groups that see the coordinate.
+
+\textbf{Reading.} Compare with Result A. A sample's prediction is its leave-one-out prediction $\zeta_n$ plus a \emph{memory} term: its own past gradients have moved the model, by the response $R_\beta$. A coordinate's gradient is a Gaussian push $-\eta_n$ plus a memory term: its own past values have moved the samples' gradients, by the response $R_\nu$. At the end of a stage these memory terms collapse to $-\chi\nu$ and $a\,e$ of Result A.
+
+\step1 \emph{Add a sample.} Without it, the weights at every step are independent of its input, so the $\zeta_n=x_0^\top\beta_n^{\setminus0}$ are jointly Gaussian as stated (T1). With it, coordinate $j$'s gradient at each earlier step $n'$ gains $X_{j0}\nu_{n',0}$, so to first order $\beta_{n,j}=\beta^{\setminus0}_{n,j}+\sum_{n'<n}\frac{\partial\beta_{n,j}}{\partial G_{n',j}}X_{j0}\nu_{n',0}$. Multiply by $X_{j0}$ and sum over $j$ (T1): the first equation of \eqref{dyn}.
+\step2 \emph{Add a coordinate.} For sample $i$, the leave-one-out predictions at all steps $n'\le n$ gain $X_{0i}\beta_{n',0}$ and $x_i^\top\bs$ gains $X_{0i}\bs_0$. To first order $\nu_{n,i}=\nu^{\setminus0}_{n,i}+\sum_{n'\le n}\frac{\partial\nu_{n,i}}{\partial\zeta_{n',i}}X_{0i}\beta_{n',0}+\frac{\partial\nu_{n,i}}{\partial(x_i^\top\bs)}X_{0i}\bs_0$. Multiply by $X_{0i}$ and sum over $i$, with $\sum_iX_{0i}^2(\cdot)\to\sum_g\alpha_g\E(\cdot)$: the second equation, with $\eta_n=-\sum_iX_{0i}\nu^{\setminus0}_{n,i}$.
+\step3 \emph{A sample's responses.} Differentiate $\nu_n=c(f_n-t)$, with $f_n$ from \eqref{dyn} and $t=b(x^\top\bs+\sigma\xi)$:
+\[
+\frac{\partial\nu_n}{\partial\zeta_{n''}}=c\Big(\mathbf 1_{n=n''}+\sum_{n'<n}R_\beta(n,n')\frac{\partial\nu_{n'}}{\partial\zeta_{n''}}\Big),\qquad\frac{\partial\nu_n}{\partial(x^\top\bs)}=c\Big(\sum_{n'<n}R_\beta(n,n')\frac{\partial\nu_{n'}}{\partial(x^\top\bs)}-b\Big).
+\]
+\step4 \emph{A coordinate's responses.} Perturb the gradient at step $n''$ by $1$ and differentiate the update: $du\leftarrow du(1-2\gamma G_n-4\gamma\lambda)-2\gamma u\,dG_n$, $dv\leftarrow dv(1+2\gamma G_n-4\gamma\lambda)+2\gamma v\,dG_n$, where by \eqref{dyn} $dG_n=\mathbf 1_{n=n''}+\sum_{n'\le n}R_\nu(n,n')d\beta_{n'}$ and $d\beta=2(u\,du-v\,dv)$. Averaging over coordinates gives $R_\beta$.
+\step5 \emph{Step 0.} From Result A again: $\nu_0=(\zeta_0-y)/\chi$, so $\partial\nu_0/\partial\zeta_0=1/\chi$ and $\partial\nu_0/\partial(x^\top\bs)=-1/\chi$; $\partial\beta_0/\partial G_0=-\partial A/\partial\eta$; and unlearning starts at $u,v=\frac12(\kappa^2k)^{1/4}e^{\pm\theta}$ with $\theta=q_k'(A)$, which gives $u^2-v^2=\kappa A$ and $16u^2v^2=\kappa^2k$.
+
+\textbf{Metrics along the trajectory.} Retain and forget error: $\sum_Bp_B\E_B(\beta_n-\bs)^2$. Error on $F$, and on $\Ff\setminus F$: $\E(f_n-y)^2$ over those groups. A kept forget sample is not in the unlearning loss, so $\nu_n=0$ for $n\ge1$ and $f_n=\zeta_n+R_\beta(n,0)\nu_0$: it moves only because of the memory of pretraining.
+
+\textbf{Relation to Nishiyama and Imaizumi.} Their network is $w=\frac12(u^2-v^2)$ from $u=v=\alpha$ (their $\alpha$ is an initialisation scale, not our samples per coordinate); in our notation $w=\beta/2$ and $16\alpha^4=k$. Their coordinate equation $\dot w=-\sqrt{w^2+\alpha^4e^{-2\lambda t}}\,g-\lambda w$ is our update in continuous time ($u^2+v^2=\sqrt{\beta^2+k/4}$, with $k$ decaying under weight decay as in Result 5), up to constant factors in the time and the gradient from their normalisation of the loss. Their $g$ has the same structure as our $G$: a Gaussian process plus a memory integral with a response kernel. What they do not have: a start at a trained model that depends on the data (our step $0$), reused samples, and blocks.
+
+\section{Solving the trajectory equations}\label{sec:solve}
+\textbf{Idea.} Sample $N$ coordinates and $\alpha N$ samples, and represent the Gaussians by two \emph{independent} random matrices, $\Gamma_1$ (samples $\times$ coordinates) and $\Gamma_2$ (coordinates $\times$ samples), with $\mathcal N(0,1/N)$ entries: $\zeta_n=\Gamma_1\beta_n$ and $-\eta_n=\Gamma_2\nu_n$. These have the right covariances automatically (T1). In the real system $\Gamma_2=\Gamma_1^\top=X$, and that shared matrix produces each unit's effect on itself; with independent matrices this self-effect is absent, and the $R$ terms of \eqref{dyn} put it back explicitly. The expectations defining $R_\beta,R_\nu,\pi$ are averages over the $N$ sampled paths.
+
+\textbf{Starting from the pretrained model.} Result A is solved first with fixed standard normal draws, giving vectors $A$, $\nu_0$, $\zeta_0$, $\eta_0$ and $x^\top\bs$. The matrices must reproduce them: $\Gamma_1A=\zeta_0$, $\Gamma_1\bs=x^\top\bs$, $\Gamma_2\nu_0=-\eta_0$.
+
+\textbf{Result F (conditioning a Gaussian matrix).} If $\tilde\Gamma$ has independent Gaussian entries and $Y$ has given columns, then $\Gamma=\tilde\Gamma-(\tilde\Gamma Y-Z)(Y^\top Y)^{-1}Y^\top$ has the law of $\tilde\Gamma$ conditioned on $\tilde\Gamma Y=Z$.
+\step1 Let $P=Y(Y^\top Y)^{-1}Y^\top$, the projection onto the columns of $Y$. Split $\tilde\Gamma=\tilde\Gamma(I-P)+\tilde\Gamma P$.
+\step2 The two parts are jointly Gaussian with zero covariance (rows of $\tilde\Gamma$ are isotropic and $(I-P)P=0$), hence independent.
+\step3 $\tilde\Gamma Y=\tilde\Gamma PY$ depends on the second part only. Conditioning on it leaves the first part unchanged and fixes $\tilde\Gamma P=\tilde\Gamma Y(Y^\top Y)^{-1}Y^\top=Z(Y^\top Y)^{-1}Y^\top$. The sum is $\Gamma$.
+
+Then \eqref{dyn} is run forward once in $n$, updating the responses by Steps 3--4 of Section~\ref{sec:dyn}. Each step needs the responses to all earlier steps, so the cost grows as (number of steps)$^3$; this is why the theory curves stop at $\tau=6$.
+
+\section{What is assumed}
+\begin{itemize}[nosep,leftmargin=1.2em]
+\item \emph{Replica:} the replica trick's continuation $m\to0$, the saddle point, and replica symmetry. Symmetry is safe here because every stage minimises a strictly convex function under linear constraints. For one stage of such a problem the replica answer can be proved with Gordon's comparison inequality (the route of the earlier curves note); we have not proved Results C--D.
+\item \emph{Cavity:} removing one sample or coordinate perturbs the rest to first order, and sums of many weakly dependent terms are Gaussian.
+\item \emph{Dynamics:} the same, at every step. The one-stage version is a theorem for the truncated network (Nishiyama and Imaizumi 2025, Theorem 5); our two-stage version is not proved.
+\item \emph{Checks:} Results C--D agree with a direct solver of the same equations to about $1\%$, and with simulation at $d=3000$ to within a few per cent (\texttt{unlearning\_full.pdf}, Sections 18--19). Result E: $94\%$ of 2868 comparisons within 2 standard errors in the first batch of runs; agreement is worse with weight decay in pretraining and above the recovery threshold, not yet diagnosed.
+\end{itemize}
+
+\end{document}
