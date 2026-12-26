@@ -168,9 +168,9 @@ def rescale_(model: nn.Module, mode: str = "none", c: float = 1.0,
         stem = True
         for module in model.modules():
             if isinstance(module, _BatchNorm) and module.running_mean is not None:
-                c = conv * (1.0 if stem else inputs)
-                module.running_mean.mul_(c)
-                module.running_var.mul_(c * c)
+                bn_scale = conv * (1.0 if stem else inputs)
+                module.running_mean.mul_(bn_scale)
+                module.running_var.mul_(bn_scale * bn_scale)
                 stem = False
     if mode == "function":
         if isinstance(model, PlainNet):

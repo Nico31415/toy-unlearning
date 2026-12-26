@@ -42,7 +42,7 @@ def test_rescale_modes():
     x = torch.randn(4, 3, 32, 32)
     base = _logits(base_model, x)
 
-    for mode, kwargs in (("none", {}), ("all", {"S": 1.0}), ("body_head", {})):
+    for mode, kwargs in (("none", {}), ("all", {"c": 1.0}), ("body_head", {})):
         m = copy.deepcopy(base_model)
         rescale_(m, mode, **kwargs)
         assert torch.allclose(_logits(m, x), base)
