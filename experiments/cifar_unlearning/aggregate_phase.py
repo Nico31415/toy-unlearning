@@ -73,10 +73,14 @@ def collect(out_root: Path) -> Dict[str, pd.DataFrame]:
     for p in sorted([*out_root.glob("phase/exp=*/seed=*/nfull=*/nF=*/m=*/t=*/arm=*/rescale=*/result.json"),
                      *out_root.glob("phase/exp=*/seed=*/L=*/nS=*/m=*/t=*/arm=*/rescale=*/result.json")]):
         r = _load(p)
+        w_f = r.get("w_f", 0.5)
+        t_lbl = r["target"] if r.get("omega", 1.0) == 1.0 else f"{r['target']}@w{r['omega']:g}"
+        if r["method"] != "R" and w_f != 0.5:
+            t_lbl = f"{t_lbl}_wf{w_f:g}"
         key = {"exp": r["exp"], "seed": r["seed"], "n_full": _get(r, "n_full", "L_full"), "n_F": _get(r, "n_F", "n_S"),
                "n_left": _get(r, "n_left", "L_left"),
-               "method": r["method"], "arm": r["arm"], "omega": r.get("omega", 1.0),
-               "target": r["target"] if r.get("omega", 1.0) == 1.0 else f"{r['target']}@w{r['omega']:g}", "rs_mode": r["rescale"]["mode"],
+               "method": r["method"], "arm": r["arm"], "omega": r.get("omega", 1.0), "w_f": w_f,
+               "target": t_lbl, "rs_mode": r["rescale"]["mode"],
                "c": _get(r["rescale"], "c", "S"), "loss": r["loss"]}
         rows["phase"].append({**key, "status": r["fit"]["status"], "steps": r["fit"]["steps"],
                               **{f"final_loss_{i}": v for i, v in enumerate(r["fit"]["final_losses"])},

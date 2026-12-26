@@ -771,6 +771,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help="phase, methods F/FR: the keep + forget loss. Each forget image keeps a term on its true label "
                              "(weight mu_r) besides the forget term (weight mu_f); by Lemma 1 that is one target "
                              "(1 - omega) onehot + omega g, omega = mu_f / (mu_r + mu_f). 1 = pure relabelling (default)")
+    parser.add_argument("--ph_ws", nargs="+", type=float, default=[0.5],
+                        help="phase, methods F/FR: forget-source loss weight w in (0, 1) for 2(1-w) L_retain + 2w L_forget "
+                             "(0.5 = equal weight, default)")
     parser.add_argument("--ph_arms", nargs="+", default=["full"], help="phase: full, readout and/or linear")
     parser.add_argument("--ph_c", "--ph_S", dest="ph_c", type=float, nargs="+", default=[1.0],
                         help="phase: rescaling factors c")

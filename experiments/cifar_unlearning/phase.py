@@ -255,13 +255,15 @@ def forget_targets(kind: str, target: str, logits_oracle: Optional[torch.Tensor]
 
 def fit_sources(logits_of, params: List[torch.Tensor], sources: List[Tuple[torch.Tensor, torch.Tensor]],
                 cfg, *, loss_kind: str, seed: int, eval_logits, set_mode, log, loss_eval_max: int,
-                track=None, track_every: int = 0, curve=None, curve_steps: Optional[Sequence[int]] = None) -> Dict:
+                track=None, track_every: int = 0, curve=None, curve_steps: Optional[Sequence[int]] = None,
+                source_weights: Optional[Sequence[float]] = None) -> Dict:
     """SGD (momentum) on `params`: every step takes one batch from each source (x, target rows) and adds the
-    per-source mean `target_loss`. Checks every cfg.eval_every steps: every source's mean loss on at most
+    per-source mean `target_loss` weighted by `source_weights` (default 1.0 each). Checks every cfg.eval_every steps: every source's mean loss on at most
     loss_eval_max rows; stop_rule "loss" stops when all are below cfg.retain_loss_threshold.
     `track` (the full read-outs) is called every track_every steps; `curve` (light read-outs) at step 0, at every
     step in curve_steps and at the last step."""
     device = sources[0][0].device
+    weights = [1.0] * len(sources) if source_weights is None else list(source_weights)
     gen = torch.Generator().manual_seed(seed)
     streams = [_index_stream(len(x), cfg.batch_size, gen, device) for x, _ in sources]
     opt = torch.optim.SGD(params, lr=cfg.lr, momentum=cfg.momentum, weight_decay=0.0)
@@ -284,8 +286,8 @@ def fit_sources(logits_of, params: List[torch.Tensor], sources: List[Tuple[torch
         xb = torch.cat([augment_batch(x[i]) for (x, _), i in zip(sources, idx)])
         logits = logits_of(xb)
         loss, at = 0.0, 0
-        for (x, t), i in zip(sources, idx):
-            loss = loss + target_loss(logits[at:at + len(i)], t[i], loss_kind)
+        for (x, t), i, sw in zip(sources, idx, weights):
+            loss = loss + sw * target_loss(logits[at:at + len(i)], t[i], loss_kind)
             at += len(i)
         if not torch.isfinite(loss):
             status = "diverged"
@@ -527,10 +529,15 @@ def stage_phase(ctx) -> None:
         for method in ctx.args.ph_methods:
             targets = ["-"] if method == "R" else ctx.args.ph_targets
             omegas = [1.0] if method == "R" else sorted(set(ctx.args.ph_omegas))
-            for target, omega in [(t, w) for t in targets for w in omegas]:
+            w_fs = [0.5] if method == "R" else sorted(set(getattr(ctx.args, "ph_ws", [0.5])))
+            for target, omega, w_f in [(t, om, wf) for t in targets for om in omegas for wf in w_fs]:
                 if not 0.0 <= omega <= 1.0:
                     raise SystemExit(f"--ph_omegas {omega} must be in [0, 1]")
+                if not 0.0 < w_f < 1.0:
+                    raise SystemExit(f"--ph_ws {w_f} must be in (0, 1)")
                 tname = target if omega == 1.0 else f"{target}@w{fmt(omega)}"
+                if method != "R" and w_f != 0.5:
+                    tname = f"{tname}_wf{fmt(w_f)}"
                 for arm in ctx.args.ph_arms:
                     for c in ctx.args.ph_c:
                         out = phase_dir(ctx, exp, seed, n_full, n_F, method, tname, arm, ctx.args.ph_rs_mode, c)
@@ -538,12 +545,13 @@ def stage_phase(ctx) -> None:
                             continue
                         R.log(f"=== phase {exp} seed {seed} nfull={n_full} nF={n_F} {method} {tname} {arm} c={fmt(c)}")
                         run_one(ctx, refs, out, exp, seed, n_full, n_F, method, target, arm, c, rho, k, pair,
-                                x_ret, y_ret, x_F, y_F, x_left, y_left, omega=omega,
+                                x_ret, y_ret, x_F, y_F, x_left, y_left, omega=omega, w_f=w_f,
                                 pool_is_concept=split.kind != "rand")
 
 
 def run_one(ctx, refs: References, out: Path, exp, seed, n_full, n_F, method, target, arm, c, rho, k, pair,
-            x_ret, y_ret, x_F, y_F, x_left, y_left, omega: float = 1.0, pool_is_concept: bool = True) -> None:
+            x_ret, y_ret, x_F, y_F, x_left, y_left, omega: float = 1.0, w_f: float = 0.5,
+            pool_is_concept: bool = True) -> None:
     from experiments.cifar_unlearning import run as R
 
     ul, ph = ctx.cfg["ul"], ctx.cfg["ph"]
@@ -612,9 +620,11 @@ def run_one(ctx, refs: References, out: Path, exp, seed, n_full, n_F, method, ta
     curve, cache = None, {}
     if ph.curve_points > 0:
         curve = lambda: light_metrics(ctx, fwd_now(), refs, n_full, n_F, x_F, y_F, pair, cache)  # noqa: E731
+    sw = [2.0 * (1.0 - w_f), 2.0 * w_f] if len(sources) == 2 else None
     fit = fit_sources(logits_of, params, sources, ul, loss_kind=ctx.loss, seed=seed2, eval_logits=eval_logits,
                       set_mode=set_mode, log=R.log, loss_eval_max=ph.loss_eval_max, track=track,
-                      track_every=ph.track_every, curve=curve, curve_steps=log_steps(ph.curve_points, ul.max_steps))
+                      track_every=ph.track_every, curve=curve, curve_steps=log_steps(ph.curve_points, ul.max_steps),
+                      source_weights=sw)
     metrics = measure(ctx, fwd_now(), refs, n_full, n_F, pair)
     try:
         metrics.update(member_metrics(ctx, fwd_now(), refs, n_full, n_F, x_F, y_F, pair))
@@ -626,7 +636,7 @@ def run_one(ctx, refs: References, out: Path, exp, seed, n_full, n_F, method, ta
     else:
         torch.save(state_dict_fp16(model), out / "model_fp16.pt")
     record = ctx.base_record(stage="phase", exp=exp, seed=seed, pair=pair, n_full=n_full, n_F=n_F,
-                             n_left=n_full - n_F, method=method, target=target, omega=omega, arm=arm,
+                             n_left=n_full - n_F, method=method, target=target, omega=omega, w_f=w_f, arm=arm,
                              rescale={"mode": ctx.args.ph_rs_mode, "c": c}, n_retain_rows=len(sources[0][0]),
                              n_forget_rows=len(x_F) if method != "R" else 0, fit=fit, metrics=metrics)
     R.write_json(out / "result.json", record)
