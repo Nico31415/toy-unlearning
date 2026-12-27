@@ -1,0 +1,10 @@
+round toy_transfer_r18, published 2026-12-27T09:52:12+00:00, code 3087713
+              6339_0        cifar_unlearn  COMPLETED   00:00:03      0:0 
+              6339_1        cifar_unlearn  COMPLETED   00:04:05      0:0 
+              6339_2        cifar_unlearn  COMPLETED   00:50:04      0:0 
+              6339_3        cifar_unlearn  COMPLETED   00:07:46      0:0 
+              6339_4        cifar_unlearn  COMPLETED   00:50:35      0:0 
+              6339_5        cifar_unlearn  COMPLETED   00:07:34      0:0 
+              6340_0        cifar_unlearn  COMPLETED   00:55:23      0:0 
+              6340_1        cifar_unlearn  COMPLETED   00:55:29      0:0 
+              6340_2        cifar_unlearn  COMPLETED   00:55:27      0:0 

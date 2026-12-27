@@ -4,7 +4,7 @@
   "n_onset": 900,
   "has_thr": 0.07205000519752502,
   "eta2": 0.15,
-  "eta2_by_L": {},
-  "noise_by_L": {}
+  "eta2_by_npool": {},
+  "noise_by_npool": {}
  }
 }
