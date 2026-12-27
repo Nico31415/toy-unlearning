@@ -1,4 +1,5 @@
 family.csv: 9 rows
-phase.csv: 48 rows
-phase_curve.csv: 1632 rows
+phase.csv: 120 rows
+phase_curve.csv: 4080 rows
+phase_relearn_mix.csv: 645 rows
 noise.csv: 9 rows
