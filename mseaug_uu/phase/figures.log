@@ -1,0 +1,41 @@
+/var/tmp/na658/toy-unlearning/experiments/cifar_unlearning/plot_phase.py:79: PerformanceWarning: indexing past lexsort depth may impact performance.
+  ad = [ref[col].get((e, s, L), np.nan) for e, s, L in zip(phase.exp, phase.seed, phase.n_full)]
+/var/tmp/na658/toy-unlearning/experiments/cifar_unlearning/plot_phase.py:80: PerformanceWarning: indexing past lexsort depth may impact performance.
+  a0 = [ref[col].get((e, s, 0), np.nan) for e, s in zip(phase.exp, phase.seed)]
+Traceback (most recent call last):
+  File "/var/tmp/na658/unlearn-env/lib/python3.10/site-packages/pandas/core/indexes/base.py", line 3812, in get_loc
+    return self._engine.get_loc(casted_key)
+  File "pandas/_libs/index.pyx", line 167, in pandas._libs.index.IndexEngine.get_loc
+  File "pandas/_libs/index.pyx", line 196, in pandas._libs.index.IndexEngine.get_loc
+  File "pandas/_libs/hashtable_class_helper.pxi", line 7088, in pandas._libs.hashtable.PyObjectHashTable.get_item
+  File "pandas/_libs/hashtable_class_helper.pxi", line 7096, in pandas._libs.hashtable.PyObjectHashTable.get_item
+KeyError: 'rho_stem'
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/var/tmp/na658/unlearn-env/lib/python3.10/site-packages/pandas/core/frame.py", line 4496, in _set_item_mgr
+    loc = self._info_axis.get_loc(key)
+  File "/var/tmp/na658/unlearn-env/lib/python3.10/site-packages/pandas/core/indexes/base.py", line 3819, in get_loc
+    raise KeyError(key) from err
+KeyError: 'rho_stem'
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/var/tmp/na658/toy-unlearning/experiments/cifar_unlearning/plot_phase.py", line 267, in <module>
+    main()
+  File "/var/tmp/na658/toy-unlearning/experiments/cifar_unlearning/plot_phase.py", line 258, in main
+    phase, layers = add_rho(phase, family)
+  File "/var/tmp/na658/toy-unlearning/experiments/cifar_unlearning/plot_phase.py", line 83, in add_rho
+    phase[f"rho_{k}"] = (phase[col].to_numpy(float) - a0) / (ad - a0)
+  File "/var/tmp/na658/unlearn-env/lib/python3.10/site-packages/pandas/core/frame.py", line 4322, in __setitem__
+    self._set_item(key, value)
+  File "/var/tmp/na658/unlearn-env/lib/python3.10/site-packages/pandas/core/frame.py", line 4549, in _set_item
+    self._set_item_mgr(key, value, refs)
+  File "/var/tmp/na658/unlearn-env/lib/python3.10/site-packages/pandas/core/frame.py", line 4499, in _set_item_mgr
+    self._mgr.insert(len(self._info_axis), key, value, refs)
+  File "/var/tmp/na658/unlearn-env/lib/python3.10/site-packages/pandas/core/internals/managers.py", line 1389, in insert
+    raise ValueError(
+ValueError: Expected a 1D array, got an array with shape (291, 291)
+plot_phase failed for data/cifar_unlearning/mseaug_uu
